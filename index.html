@@ -488,8 +488,11 @@ const SPIN = { ...TEMPEST, name: 'Spin', cast: .02, aim: 'self', r: LEN(215), mi
 
 // ---- casting ----
 const form = (f, i) => { const s = f.c.skills[i]; return s.now && s.now(f) || s; };
-const free = (f, i) => { const s = form(f, i); return !((f.cd[i] > 0 && !s.again) || helpless(f) || f.cast || (f.dash && !s.mid)); };
+const free = (f, i, cd = f.cd[i], cast = f.cast) => { const s = form(f, i); return !((cd > 0 && !s.again) || helpless(f) || cast || (f.dash && !s.mid)); };
 const ready = (f, i) => { const { needs } = form(f, i); return free(f, i) && (!needs || !!needs(f.foe)); };
+
+// Can you tell where it's going before it's done casting? Only for a real charge-up, or when it marks its target.
+const telegraphed = s => s.cast >= .5 || s.aim === 'target';
 
 function tryCast(g, f, i, x, y) {
   const s = form(f, i), foe = f.foe;
@@ -609,7 +612,7 @@ function makeFighter(key, side, level) {
   const f = { key, c, side, x, y: H / 2, vx: 0, vy: 0, r: c.r, face: side ? Math.PI : 0,
     hp: c.hp, max: c.hp, lag: c.hp, flash: 0, swing: 0, fx: {}, order: { type: 'idle' },
     cd: [0, 0, 0, 0], atkCd: 0, windup: null, cast: null, dash: null, queued: null, shades: [], vitals: [], flow: 0, trial: 0,
-    brain: level === 'trained' ? trainedBrain() : level ? { name: level, lv: LEVELS[level], next: 0, castAt: rnd(.1, .5), flip: 0, side: 1, spot: { x: W - x, y: H / 2, vx: 0, vy: 0 } } : null };
+    brain: level === 'trained' ? trainedBrain() : level ? { name: level, lv: LEVELS[level], next: 0, castAt: rnd(.1, .5), flip: 0, side: 1, look: 0, past: [], spot: { x: W - x, y: H / 2, vx: 0, vy: 0 } } : null };
   if (c.setup) c.setup(f);
   return f;
 }
@@ -667,12 +670,12 @@ function step(g, dt) {
    Every ~80ms a brain: dodges anything it has noticed, else casts if its
    plan says so, else attacks or walks to its preferred distance. */
 
-// react: seconds to notice a skill   dodge: chance to notice at all   err: aim error per unit distance
+// react: seconds behind it sees everything, like a person   dodge: chance to notice a skill at all   err: aim error per unit distance
 // lead: how well it predicts movement   pace: pause between casts
 const LEVELS = {
-  easy:   { react: .42, dodge: .25, err: .17, lead: .4, pace: .7 },
-  normal: { react: .28, dodge: .6,  err: .08, lead: .8, pace: .28 },
-  hard:   { react: .2,  dodge: .85, err: .03, lead: 1,  pace: .1 },
+  easy:   { react: .45, dodge: .25, err: .17, lead: .4, pace: .7 },
+  normal: { react: .33, dodge: .6,  err: .08, lead: .8, pace: .28 },
+  hard:   { react: .25, dodge: .85, err: .03, lead: 1,  pace: .1 },
 };
 
 // Incoming skills this AI has noticed. threat(t, p): would I be hit at p, t seconds from now?
@@ -688,7 +691,7 @@ function threatsTo(g, me) {
     return k >= 0 && k <= life && Math.hypot(x + Math.cos(a) * speed * k - p.x, y + Math.sin(a) * speed * k - p.y) < r + p.r + 5;
   });
   for (const s of g.shots) if (s.owner === foe && !s.homing) moving(s.src, s.x, s.y, s.a, s.speed, s.r, 0, s.life);
-  if (!c || c.s.aim === 'spot') return list;
+  if (!c || c.s.aim === 'spot' || !telegraphed(c.s)) return list;
   if (c.s.speed) moving(c, foe.x, foe.y, c.a, c.s.speed, c.s.w, c.t, c.s.range / c.s.speed);
   else {
     const from = { x: foe.x + foe.vx * c.t, y: foe.y + foe.vy * c.t };
@@ -728,20 +731,34 @@ function steer(g, me, want, threats) {
   return best;
 }
 
+// Nobody sees a fight as it happens. This is the enemy as they were one reaction time ago, and all the AI has to go on.
+function recall(g, me) {
+  const { past, lv } = me.brain, foe = me.foe;
+  if (g.t >= me.brain.look) {
+    const fx = {};
+    for (const k in foe.fx) fx[k] = { ...foe.fx[k] };
+    past.push({ t: g.t, x: foe.x, y: foe.y, vx: foe.vx, vy: foe.vy, hp: foe.hp, gone: !canTarget(foe), fx });
+    me.brain.look = g.t + .03;
+  }
+  while (past.length > 1 && past[1].t <= g.t - lv.react) past.shift();
+  return past[0];
+}
+
 function think(g, me) {
-  const b = me.brain, lv = b.lv, foe = me.foe, vis = canTarget(foe);
-  if (vis) {
-    const v = Math.hypot(foe.vx, foe.vy) < 400 ? 1 : 0;    // don't extrapolate a dash or blink
-    b.spot = { x: foe.x, y: foe.y, vx: foe.vx * v, vy: foe.vy * v };
+  const b = me.brain, lv = b.lv, old = recall(g, me), late = g.t - old.t, vis = !old.gone;
+  if (vis) {                                               // guess where they've got to since
+    const v = Math.hypot(old.vx, old.vy) < 400 ? 1 : 0;    // don't extrapolate a dash or blink
+    b.spot = { ...inArena(old.x + old.vx * v * late, old.y + old.vy * v * late, me.foe.r), vx: old.vx * v, vy: old.vy * v };
   }
   if (g.t < b.next || helpless(me) || (me.cast && !me.cast.s.walk) || (me.dash && !me.dash.sweep)) return;
   b.next = g.t + rnd(.05, .11);
 
+  const foe = Object.assign(Object.create(me.foe), old, { x: b.spot.x, y: b.spot.y });
   const threats = threatsTo(g, me), plan = BRAINS[me.key], spot = b.spot;
   const safe = p => impact({ ...p, r: me.r }, threats, 0, 0) === Infinity;
   const k = {
     g, me, foe, lv, safe, d: dist(me, spot), hp: me.hp / me.max, foeHp: foe.hp / foe.max,
-    held: Math.max(foe.fx.stun ? foe.fx.stun.t : 0, foe.fx.air ? foe.fx.air.t : 0),      // seconds they can't move for
+    held: Math.max(0, (foe.fx.stun ? foe.fx.stun.t : 0) - late, (foe.fx.air ? foe.fx.air.t : 0) - late),      // seconds they can't move for
     hard: threats.some(hits => hits.hard),
     ready: i => ready(me, i),
     use: (i, p = spot) => tryCast(g, me, i, p.x, p.y),
@@ -861,7 +878,7 @@ const BRAINS = {
       return k.ready(0) && dist({ x: me.x + d.vx * d.t, y: me.y + d.vy * d.t }, me.brain.spot) < SPIN.r && k.use(0);
     },
     escape: k => {
-      if (k.ready(1) && k.g.shots.some(s => s.owner === k.foe)) return k.use(1);
+      if (k.ready(1) && k.g.shots.some(s => s.owner !== k.me)) return k.use(1);
       return k.ready(2) && k.d < k.me.c.skills[2].range && k.use(2);
     },
   },
@@ -871,10 +888,10 @@ const BRAINS = {
    One small neural network, trained by fighting itself, plays every
    champion, each with its own output layer. Ten times a second observe()
    turns the fight into numbers, the network picks an action and an aim,
-   and act() carries them out. It only ever sees the enemy as they were
-   0.2s ago, so it has to read you, not out-react you. */
+   and act() carries them out. It only ever sees the enemy as they were 0.2
+   to 0.3s ago, like a person, so it has to read you, not out-react you. */
 
-const TICK = .1, LAG = 2;                                  // seconds per decision, and decisions of delay
+const TICK = .1, LAG = [2, 3];                             // seconds per decision, and how many decisions late it sees things (varies)
 const ACTS = 22, AIMS = 29;                                // actions: 16 walking headings, stand, attack, Q W E R
 const ORDER = Object.keys(CHAMPS);
 const EFFECTS = ['stun', 'air', 'slow', 'haste', 'quick', 'ghost', 'parry', 'shield', 'bleed', 'flux', 'mark', 'might', 'cripple', 'blade', 'storm', 'weak'];
@@ -883,12 +900,12 @@ const AIR = EFFECTS.indexOf('air');
 const clip = (v, m) => v > m ? m : v < -m ? -m : v;
 const trainedBrain = () => ({ trained: true, name: 'trained', next: 0, seen: [], spot: null, u: 0, dir: null });
 
-// Everything about a fighter that anyone watching could see right now.
-function glimpse(g, f) {
-  const c = f.cast, d = f.dash, w = g.walls.find(w => w.owner === f), z = g.fields.find(z => z.owner === f);
+// Everything about a fighter that anyone watching could see right now. An enemy's quick cast stays hidden until it's fired.
+function glimpse(g, f, enemy) {
+  const hidden = enemy && f.cast && !telegraphed(f.cast.s), c = hidden ? null : f.cast, d = f.dash, w = g.walls.find(w => w.owner === f), z = g.fields.find(z => z.owner === f);
   return {
     x: f.x, y: f.y, vx: f.vx, vy: f.vy, gone: !canTarget(f), hp: f.hp, flow: f.flow, trial: f.trial, atkCd: f.atkCd, windup: f.windup ? f.windup.t : 0,
-    skills: f.cd.map((cd, i) => ({ cd, free: free(f, i), changed: form(f, i) !== f.c.skills[i] })),
+    skills: f.cd.map((cd, i) => { if (hidden && f.cast.i === i) cd = 0; return { cd, free: free(f, i, cd, c), changed: form(f, i) !== f.c.skills[i] }; }),
     fx: EFFECTS.map(k => f.fx[k] ? f.fx[k].t : 0), strength: SIZED.map(([k, most]) => f.fx[k] ? f.fx[k].v / most : 0),
     cast: c && { s: c.s, i: c.i, a: c.a, t: c.t, x: c.x, y: c.y },
     dash: d && { vx: d.vx, vy: d.vy, t: d.t },
@@ -930,8 +947,8 @@ function dangers(S, late, me, foe, u, put) {
 // Writes what `me` knows into out, as numbers, and returns how many. Directions are relative to where the enemy seems to be.
 function observe(g, me, out, o = 0) {
   const b = me.brain, foe = me.foe, put = v => { out[o++] = v; };
-  b.seen.push(glimpse(g, foe));
-  if (b.seen.length > LAG + 1) b.seen.shift();
+  b.seen.push(glimpse(g, foe, true));
+  for (const keep = 1 + LAG[Math.random() < .5 ? 0 : 1]; b.seen.length > keep;) b.seen.shift();
   const S = b.seen[0], M = glimpse(g, me), late = (b.seen.length - 1) * TICK;
   const k = S.dash ? Math.min(late, S.dash.t) : late, v = S.dash || (Math.hypot(S.vx, S.vy) < 400 ? S : { vx: 0, vy: 0 });
   const P = b.spot = inArena(S.x + v.vx * k, S.y + v.vy * k, foe.r);             // guess where they've got to since
@@ -1287,7 +1304,7 @@ function draw() {
   for (const z of g.fields) { circle(ctx, z.x, z.y, z.r); ctx.globalAlpha = .22 * Math.min(1, z.t * 2); ctx.fillStyle = '#7fe08f'; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = TEAM[z.owner.side]; ctx.lineWidth = 2; ctx.stroke(); }
   for (const f of g.fighters) if (f.cast) {
     const { s, a, t } = f.cast;
-    if (s.cast >= .5 || s.aim === 'target') drawShape(s, f, a, s.aim === 'target' ? f.foe : f.cast, TEAM[f.side], 1 - t / s.cast);      // a quick cast doesn't give away where it's going
+    if (telegraphed(s)) drawShape(s, f, a, s.aim === 'target' ? f.foe : f.cast, TEAM[f.side], 1 - t / s.cast);
   }
   if (aiming !== null) {
     const s = form(me, aiming), a = angle(me, mouse), far = Math.min(s.range, dist(me, mouse));
