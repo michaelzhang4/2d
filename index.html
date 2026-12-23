@@ -1287,7 +1287,7 @@ function draw() {
   for (const z of g.fields) { circle(ctx, z.x, z.y, z.r); ctx.globalAlpha = .22 * Math.min(1, z.t * 2); ctx.fillStyle = '#7fe08f'; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = TEAM[z.owner.side]; ctx.lineWidth = 2; ctx.stroke(); }
   for (const f of g.fighters) if (f.cast) {
     const { s, a, t } = f.cast;
-    drawShape(s, f, a, s.aim === 'target' ? f.foe : f.cast, TEAM[f.side], 1 - t / s.cast);
+    if (s.cast >= .5 || s.aim === 'target') drawShape(s, f, a, s.aim === 'target' ? f.foe : f.cast, TEAM[f.side], 1 - t / s.cast);      // a quick cast doesn't give away where it's going
   }
   if (aiming !== null) {
     const s = form(me, aiming), a = angle(me, mouse), far = Math.min(s.range, dist(me, mouse));
