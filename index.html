@@ -171,10 +171,12 @@
   .half div > b { color: var(--team); font-weight: 600; }
   .tube { position: relative; height: 9px; margin-top: 1px; background: var(--line); }
   .tube ~ .tube { height: 3px; }
-  .tube i { display: block; height: 100%; }
+  .tube i { position: relative; display: block; height: 100%; }
+  .tube s { position: absolute; inset: 0 auto 0 0; background: #8d97a3; }
   .half:last-child .tube i { margin-left: auto; }
   .tube b { position: absolute; inset: 0 auto 0 var(--at); width: 1px; background: #fff; }
   .half:last-child .tube b { inset: 0 var(--at) 0 auto; }
+  .half:last-child .tube s { inset: 0 0 0 auto; }
   .half > span { display: block; width: max-content; max-width: 100%; font-size: 11px; color: var(--dim); text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); }
   .half:last-child > span { margin-left: auto; }
   .half > span::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 4px; border-radius: 50%; background: var(--c); }
@@ -499,8 +501,9 @@ function graze(g, f, me) {
 
 // power makes heals stronger, but not life steal. Regeneration isn't touched by anything.
 const regain = (g, f, n) => { if (!g.winner) f.hp = Math.min(f.max, f.hp + n); };
-function heal(g, f, n, power = f.c.power) {
-  n = Math.min(n * (1 + power) * (1 + total(f, 'mend', g)) * (1 + (f.c.mend ? f.c.mend(f) : 0)), f.max - f.hp);
+const healing = (g, f, n, power = f.c.power) => Math.min(n * (1 + power) * (1 + total(f, 'mend', g)) * (1 + (f.c.mend ? f.c.mend(f) : 0)), f.max - f.hp);      // what a heal of n really gives them
+function heal(g, f, n, power) {
+  n = healing(g, f, n, power);
   if (n > 0 && !g.winner) { f.hp += n; if (n >= 1) say(g, f, '+' + Math.round(n), '#7fe08f', 14); }
 }
 
@@ -3261,14 +3264,15 @@ champion('rengar', {
 
     const roar = { name: 'Battle Roar', cd: atW(16, 14.5, 13, 11.5, 10), cast: 0, mid: true, aim: 'self', r: 450, area: true, type: 'magic', back: .5, past: 1.5,
       dmg: atW(50, 80, 110, 140, 170) + .8 * ap, more: 50 + 10 * (level - 1) + .8 * ap,
-      desc: 'Hit everyone around you for {dmg} magic damage and heal {back%} of what you lost in the last {past}s. With full Ferocity it deals {more} and frees you from everything that holds or slows you, even while you\'re stunned.',
+      desc: 'Hit everyone around you for {dmg} magic damage and heal {back%} of what you lost in the last {past}s, the grey part of your health bar. With full Ferocity it deals {more} and frees you from everything that holds or slows you, even while you\'re stunned.',
       now: me => full(me) && howl,
       begin(g, me) { reveal(me); earn(me); },
       fire(g, me, c) {
         show(g, 'ring', .3, { x: me.x, y: me.y, r: this.r, side: me.side });
         if (covers(this, me, 0, me.foe)) land(g, me, me.foe, this.dmg, by(c));
-        heal(g, me, me.pain * this.back);
-      } };
+        heal(g, me, this.mends(me));
+      },
+      mends(me) { return me.pain * this.back; } };
     const howl = { ...roar, again: true, eager: true, frees: true, dmg: roar.more, now: null, begin(g, me) { reveal(me); spend(me); cleanse(me); } };
 
     const bola = { name: 'Bola Strike', cd: 10, cast: .25, mid: true, aim: 'line', range: 1000, w: 70, speed: 1500, time: 1.75, slow: atE(.3, .45, .6, .75, .9),
@@ -4463,7 +4467,7 @@ Object.assign(GEAR, ITEMS);
 /* ================================ UI ================================ */
 const $ = id => document.getElementById(id);
 const put = (box, html) => box.now !== html && (box.innerHTML = box.now = html);            // only touches the page if something is different, and says so
-const KEYS = ['Q', 'W', 'E', 'R'], TEAM = ['#4aa3ff', '#ff5f5f'], GOLD = '#e8c874';
+const KEYS = ['Q', 'W', 'E', 'R'], TEAM = ['#4aa3ff', '#ff5f5f'], GOLD = '#e8c874', GREY = '#8d97a3';
 const VW = 1050, VH = 550;                                 // the arena on the screen, in pixels
 let itemRow = 0, runeRow = 0;                              // how much taller the HUD strip under it is, when there are items or runes to show
 const fullH = () => VH + 90 + itemRow + runeRow;
@@ -4707,6 +4711,9 @@ function pips(x, y, n, most, color, dir = 1) {
 // The bars under a fighter's health: mana or energy, and what else their champion fills up. [how much, of how much, color, where there's a line across it]
 const barsOf = f => [f.c.mp && [f.mp, f.c.mp, f.c.mana ? '#5b8dff' : '#e8d36a'], f.c.bar && f.c.bar(f)].filter(Boolean);
 
+// Grey health: what a skill would heal if they used it right now (Rengar's W)
+const greyOf = f => g.winner ? 0 : Math.max(...f.c.skills.map((_, i) => { const { now, cd, shut } = skillNow(f, i); return now.mends && !cd && !shut ? healing(g, f, now.mends(f)) : 0; }));
+
 function drawFighter(f) {
   const { x, y, r, face } = px(f);
   const pose = f.c.ranged ? 0 : f.windup ? -.9 * (1 - f.windup.t / f.windup.T) : f.swing * 5;
@@ -4739,8 +4746,10 @@ function drawFighter(f) {
   ctx.fillStyle = '#f3d27a'; ctx.fillRect(left, top, w * f.lag / f.max, 7 * k);
   ctx.fillStyle = TEAM[f.side]; ctx.fillRect(left, top, w * f.hp / f.max, 7 * k);
   if (f.foe.fx.unbound) { const n = Math.min(f.hp, f.foe.stored); ctx.fillStyle = '#0009'; ctx.fillRect(left + w * (f.hp - n) / f.max, top, w * n / f.max, 7 * k); }      // Yone will take this much when he's back
-  if (f.fx.shield) { const n = Math.min(w, w * f.fx.shield.v / f.max), from = Math.min(w * f.hp / f.max, w - n); ctx.fillStyle = '#fff'; ctx.fillRect(left + from, top, n, 7 * k);
-    for (const s of f.shields) if (s.only) { ctx.fillStyle = s.only === 'magic' ? '#8f9dff' : '#ff9d5c'; ctx.fillRect(left + from, top, n * s.v / f.fx.shield.v, 7 * k); } }      // stops only that type of damage
+  const grey = greyOf(f), white = f.fx.shield ? Math.min(w, w * f.fx.shield.v / f.max) : 0, from = Math.min(w * f.hp / f.max, w - white);
+  if (grey) { ctx.fillStyle = GREY; ctx.fillRect(left + from + white, top, Math.min(w * grey / f.max, w - from - white), 7 * k); }
+  if (white) { ctx.fillStyle = '#fff'; ctx.fillRect(left + from, top, white, 7 * k);
+    for (const s of f.shields) if (s.only) { ctx.fillStyle = s.only === 'magic' ? '#8f9dff' : '#ff9d5c'; ctx.fillRect(left + from, top, white * s.v / f.fx.shield.v, 7 * k); } }      // stops only that type of damage
   ctx.fillStyle = '#000a';
   for (let n = 100; n < f.max; n += 100) ctx.fillRect(left + w * n / f.max, top, 1, 4 * k);
   bars.forEach(([now, most, color, mark], n) => {
@@ -5003,8 +5012,9 @@ function drawHud() {
     const w = VW / 2 - 380, x = f.side ? VW - 346 - w : 346, end = f.side ? x + w : x, align = f.side ? 'right' : 'left';
     if (over({ x, y: VH + 16, w, h: 62 })) tip = { x, text: `${f.c.passive.name}: ${describe(f.c.passive)}` };
     write(f.c.name + (f.brain ? ` (${f.brain.name} AI)` : ''), end, VH + 30, '600 15px', TEAM[f.side], align, w);
-    const bar = (top, h, share, color) => { ctx.fillStyle = '#2c3540'; ctx.fillRect(x, top, w, h); ctx.fillStyle = color; ctx.fillRect(f.side ? x + w * (1 - share) : x, top, w * share, h); };
-    bar(VH + 39, 13, f.hp / f.max, TEAM[f.side]);
+    const fill = (top, h, share, color) => { ctx.fillStyle = color; ctx.fillRect(f.side ? x + w * (1 - share) : x, top, w * share, h); };
+    const bar = (top, h, share, color, grey) => { fill(top, h, 1, '#2c3540'); if (grey) fill(top, h, share + grey, GREY); fill(top, h, share, color); };
+    bar(VH + 39, 13, f.hp / f.max, TEAM[f.side], greyOf(f) / f.max);
     barsOf(f).forEach(([now, most, color, mark], n) => {
       bar(VH + 55 + 6 * n, 4, now / most, color);
       if (mark) { ctx.fillStyle = '#fff'; ctx.fillRect(f.side ? x + w * (1 - mark / most) - 1 : x + w * mark / most, VH + 55 + 6 * n, 1, 4); }
@@ -5035,12 +5045,12 @@ function renderPad() {
 
 function drawPad() {
   const [top, , keys] = $('pad').children, [blue, pause, red] = top.children, me = g.fighters[0];
-  const tube = (now, most, color, mark) => `<p class="tube"><i style="width:${points(now / most)}%;background:${color}"></i>${mark ? `<b style="--at:${points(mark / most)}%"></b>` : ''}</p>`;
+  const tube = (now, most, color, mark, grey) => `<p class="tube">${grey ? `<s style="width:${points((now + grey) / most)}%"></s>` : ''}<i style="width:${points(now / most)}%;background:${color}"></i>${mark ? `<b style="--at:${points(mark / most)}%"></b>` : ''}</p>`;
   [blue, red].forEach((box, i) => {
     const f = g.fighters[i], buttons = !i && set.mode === 'play';       // your own skills and items are on the buttons
     const news = f.gear.filter(it => (active(it) || tally(it)) && !(buttons && it.use)).map(it =>
       `<span${active(it) ? ' class="hot"' : ''} style="--c:${it.tree ? TREES[it.tree].color : '#c4cdd7'}">${it.name}${it.cd ? ` <b>${tally(it)}</b>` : ` <i>${tally(it)}</i>`}</span>`);
-    put(box, `<div><b>${f.c.name}</b><span>${Math.min(Math.ceil(f.hp), Math.round(f.max))} / ${Math.round(f.max)}</span></div>${tube(f.hp, f.max, 'var(--team)')}${barsOf(f).map(o => tube(...o)).join('')}
+    put(box, `<div><b>${f.c.name}</b><span>${Math.min(Math.ceil(f.hp), Math.round(f.max))} / ${Math.round(f.max)}</span></div>${tube(f.hp, f.max, 'var(--team)', 0, greyOf(f))}${barsOf(f).map(o => tube(...o)).join('')}
       ${buttons ? '' : `<div class="cds">${KEYS.map((k, n) => { const { cd, shut } = skillNow(f, n); return `<span${cd || shut ? ' class="off"' : ''}>${cd ? secs(cd) : k}</span>`; }).join('')}</div>`}${news.join('')}`);
   });
   put(pause, `<b>${Math.max(0, Math.floor(g.winner ? g.endT : g.t))}</b>`);
