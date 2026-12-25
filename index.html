@@ -1245,7 +1245,7 @@ const SWAP_W = { ...swap(1), amid: 0 }, SWAP_R = swap(3);
 
 /* ---- gear ----
    Items and runes. Their tables are in blocks of their own, which add them to GEAR. Each fighter gets a copy of what it carries, to keep in it:
-   cd: seconds until it can go off again     on: seconds its effect still lasts     stacks     left: how often its button still works
+   cd: seconds until it can go off again     on: seconds its effect still lasts     stacks
    Hooks, called on the copy:
      setup(me)     tick(g, me, dt)     windup(g, me, foe): I start an attack     swing(g, me, foe, hit): it goes out     cast(g, me, c): I use a skill
      ult(g, me): I use my R     moved(g, me): dashed or blinked
@@ -1253,7 +1253,7 @@ const SWAP_W = { ...swap(1), amid: 0 }, SWAP_R = swap(3);
      amp(g, me, foe, hit): share of extra damage     dealt, taken (g, me, foe, hit)     onHit, parried (g, me, foe, hit): it had on-hit effects
      less(g, me, foe, hit): share I don't take     guard(g, me, foe, hit): the last thing before I take hit.dmg, may lower it or give me a shield
      impair(g, me, foe, name, t, hit): I slowed or stopped them     kill(g, me, foe)     shielded(g, me, v, shield)     mend(g, me, shield): share of extra healing or shield
-     use(g, me, x, y): its button, false if that did nothing     when(k): should a bot press it now?
+     use(g, me, x, y): its button     when(k): should a bot press it now?
    Any other function in an entry is a number that depends on the fighter: dmg: me => ... reads as a plain this.dmg.
    hold: seconds its button takes, rooted, like a skill's cast. The cooldown starts after that     walk: they can walk meanwhile, and it starts right away
    stats: see STATS, numbers or functions (me, it)     derived: the same, for stats that are worked out from the fighter's other ones */
@@ -1356,12 +1356,8 @@ function useItem(g, me, slot, x, y) {
     return false;
   }
   const { hold, walk } = it, rest = () => { it.cd = (it.rest || 0) * 100 / (100 + me.c.ih); };
-  const go = () => {
-    if (it.use(g, me, x, y) === false) return false;
-    if (!walk) rest();
-    return true;
-  };
-  if (!hold) return go();
+  const go = () => { it.use(g, me, x, y); if (!walk) rest(); };
+  if (!hold) { go(); return true; }
   cancelAttack(me);
   if (walk) rest();
   me.cast = { s: { name: it.name, cast: hold, walk, aim: 'self', fire: go }, i: -1, a: me.face, t: hold, x, y };
@@ -3351,22 +3347,19 @@ champion('rengar', {
   },
   brain: {
     spacing: k => k.me.fx.thrill && !k.me.fx.thrill.v ? 900 : 0,
-    // Where in the bushes he can leap at them from soonest, or null if an attack on foot is sooner. From afar a leap is worth .8s more to him.
-    // Between two attacks he drags Fiora to an edge of the arena: a mark that faces the wall is out of her reach.
+    // Where he attacks from next: the place in a bush that he can leap from soonest, or null if he's quicker on foot. If they're coming, he waits in there.
+    // Between two attacks he goes to the nearest bush in any case. They come after him, so that's where the fight ends up.
     den({ me, foe, d }) {
-      const { spot } = me.brain, { far, near, speed } = me.c.passive, own = me.c.range + foe.r - BODY, most = own + far - 40, fast = speedOf(me), to = angle(me, spot);
-      const walk = Math.max(0, d - own) / Math.max(40, fast - spot.vx * Math.cos(to) - spot.vy * Math.sin(to));
-      let soonest = Math.max(me.atkCd, walk) + windupOf(me) + (d < own ? 0 : .8), best = me.atkCd > .15 && foe.vitals.length && d < own ? { x: me.x, y: me.y < H / 2 ? me.r : H - me.r } : null;
-      for (const b of me.c.scenery) {
-        const into = o => ({ x: clamp(o.x, b.x + 5, b.x + b.w - 5), y: clamp(o.y, Math.max(me.r, b.y + 5), Math.min(H - me.r, b.y + b.h - 5)) });          // the nearest place in it, a bit inside
-        const door = into(me), t = dist(me, door) / fast, at = inArena(spot.x + spot.vx * t * .5, spot.y + spot.vy * t * .5, foe.r), end = into(at);
-        if (dist(end, at) > most) continue;
-        let p = door;
-        for (let n = 1; n < 9 && dist(p, at) > most; n++) p = { x: door.x + (end.x - door.x) * n / 8, y: door.y + (end.y - door.y) * n / 8 };          // only as deep as it takes to reach them
-        const sum = Math.max(me.atkCd, dist(me, p) / fast) + Math.max(0, dist(p, at) - near) / speed;
-        if (sum < soonest) { soonest = sum; best = p; }
+      const { spot, zone } = me.brain, own = me.c.range + foe.r - BODY, most = own + me.c.passive.far - 40, fast = speedOf(me), to = angle(spot, me), come = Math.max(1, spot.vx * Math.cos(to) + spot.vy * Math.sin(to)), wind = windupOf(me);
+      let soonest = Math.max(me.atkCd, (d - own) / (fast + come)) + wind, best = null, door = null, close = Infinity;
+      for (const b of me.c.scenery) for (let n = 0; n < 25; n++) {
+        const p = inArena(b.x + 5 + (b.w - 10) * (n % 5) / 4, b.y + 5 + (b.h - 10) * Math.floor(n / 5) / 4, me.r), way = dist(me, p) / fast;
+        if (way < close) { close = way; door = p; }
+        if (way > soonest || (zone && dist(zone, p) > zone.r)) continue;          // too far, or a zone keeps him from it
+        const away = dist(p, spot), when = Math.max(me.atkCd, way, (away - most) / come) + (away > own ? 0 : wind) + Math.abs(away - 500) / 1e4;          // no wind-up for a leap. From 500 is best, that's far for them to walk
+        if (when < soonest) { soonest = when; best = p; }
       }
-      return best;
+      return best || (d < own && me.atkCd > .15 ? door : null);
     },
     cast(k) {
       const { me } = k, { fx, pain, max } = me, near = k.d < me.c.range + me.foe.r - BODY + 25, full = me.ferocity === 4;
@@ -3383,8 +3376,8 @@ champion('rengar', {
       return (k.ready(0) && !me.fx.savagery && !me.fx.savage && k.use(0)) || (open && k.ready(2) && k.use(2, me.brain.spot)) || (open && k.ready(1) && k.d < 440 && me.pain > me.max * .25 && k.use(1));
     },
     footwork(k) {
-      const { me } = k, { thrill, savagery, savage, prowl } = me.fx;
-      return thrill || savagery || savage || (prowl && k.d < me.c.range + me.foe.r - BODY + me.c.passive.far) ? null : this.den(k);
+      const { me } = k, { root, thrill, savagery, savage, prowl } = me.fx;
+      return root || thrill || savagery || savage || (prowl && me.atkCd < .1 && k.d < me.c.range + me.foe.r - BODY + me.c.passive.far) ? null : this.den(k);
     },
   },
 });
@@ -4596,7 +4589,7 @@ const EDITS = {
 // The item in a set-up that can't be there together with this one, if any.
 function rival({ items }, id) {
   const { kind } = ITEMS[id], family = o => ITEMS[o].kind === 'boots' ? 'boots' : ITEMS[o].group;
-  return items.find(o => o && (o === id ? kind === 'first' || family(id) : family(id) && family(o) === family(id)));
+  return items.find(o => o && ((o === id && kind === 'first') || (family(id) && family(o) === family(id))));
 }
 
 // Why this item can't be added, if it can't.
@@ -4918,16 +4911,20 @@ function drawVis(low) {
   for (const v of g.vis) if (LOW.includes(v.kind) === low) { ctx.save(); (VIS[v.kind] || (v.from ? VIS.streak : VIS.blast))({ r: SIZE, ...px(v) }, v.t / v.T); ctx.restore(); }
 }
 
-// What a champion brings into the arena, for example a bush. It's on the ground, so under everything else, and lights up while its owner stands in it.
-function drawScenery({ x, y, w, h, color }, f) {
-  const p = spot({ x, y }), q = spot({ x: x + w, y: y + h }), left = Math.min(p.x, q.x), top = Math.min(p.y, q.y), wd = Math.abs(p.x - q.x), hg = Math.abs(p.y - q.y), on = f.x >= x && f.x <= x + w && f.y >= y && f.y <= y + h;
-  ctx.fillStyle = color + (on ? '66' : '40'); ctx.fillRect(left, top, wd, hg);
-  ctx.strokeStyle = color + (on ? '' : 'b0'); ctx.lineWidth = on ? 3 : 2; ctx.strokeRect(left + 1, top + 1, wd - 2, hg - 2);
-  ctx.strokeStyle = color; ctx.lineWidth = 2;
-  for (let n = 0; n < 9; n++) {                            // blades of grass, every other tuft a bit lower
-    const a = left + wd * (.2 + .3 * (n % 3)), b = top + hg * (.27 + .28 * Math.floor(n / 3) + (n % 2) * .05), s = wd * .045;
-    line(ctx, a - s, b, a - s * 1.9, b - s * 1.5); line(ctx, a, b, a, b - s * 2.2); line(ctx, a + s, b, a + s * 1.9, b - s * 1.5);
+// What a champion brings into the arena, for example a bush. It's on the ground, so under everything else, and lights up while one of them stands in it.
+const TUFT = new Path2D('M-3 0Q-4-9-12-13Q-10-5-7 0ZM-3 0Q-2-10 0-19Q2-10 3 0ZM3 0Q4-9 12-13Q10-5 7 0Z');
+function drawScenery({ x, y, w, h, color }, key) {
+  const p = spot({ x, y }), q = spot({ x: x + w, y: y + h }), wd = Math.abs(p.x - q.x), hg = Math.abs(p.y - q.y), across = Math.round(wd / 38), down = Math.round(hg / 23);
+  const on = g.fighters.some(f => f.key === key && f.x >= x && f.x <= x + w && f.y >= y && f.y <= y + h);
+  ctx.save();
+  ctx.translate(Math.min(p.x, q.x), Math.min(p.y, q.y)); ctx.fillStyle = ctx.strokeStyle = color; ctx.lineWidth = 2;
+  ctx.globalAlpha = on ? .36 : .2; ctx.fillRect(0, 0, wd, hg);
+  ctx.globalAlpha = on ? .7 : .5; ctx.strokeRect(1, 1, wd - 2, hg - 2);      // a skill's outline is still brighter
+  for (let n = 0; n < down; n++) for (let i = n % 2 / 2; i < across - n % 2 / 2; i++) {      // grass, in every other row between the tufts of the one before
+    const a = wd * (i + .5) / across, b = hg * (n + .86) / down;
+    ctx.translate(a, b); ctx.fill(TUFT); ctx.translate(-a, -b);
   }
+  ctx.restore();
 }
 
 const slotBox = (side, i) => ({ x: side ? VW - 330 + i * 80 : 16 + i * 80, y: VH + 14, w: 74, h: 62 });
@@ -5068,7 +5065,7 @@ function draw() {
   for (let y = 110; y < high; y += 100) line(ctx, 0, y, wide, y);
 
   const me = g.fighters[0];
-  for (const f of g.fighters) if (f.c.scenery && (f === me || f.key !== me.key)) for (const s of f.c.scenery) drawScenery(s, f);
+  for (const f of g.fighters) if (f.c.scenery && (f === me || f.key !== me.key)) for (const s of f.c.scenery) drawScenery(s, f.key);
   for (const f of g.fields) { const z = px({ ...f, r: f.r + f.owner.r }); circle(ctx, z.x, z.y, z.r); ctx.globalAlpha = .22 * Math.min(1, z.t * 2); ctx.fillStyle = '#7fe08f'; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = TEAM[z.owner.side]; ctx.lineWidth = 2; ctx.stroke(); }
   for (const z of g.zones) drawZone(z, z.r, TEAM[z.owner.side], z.t / z.T);                      // a wall for the enemy
   g.things.forEach(drawThing);
