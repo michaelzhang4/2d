@@ -1,0 +1,56 @@
+# What a champion, a rune or an item has to provide for the trained bots
+
+**Nearly nothing extra.** The bots read the same state the game itself plays with, and the scripts find out by themselves what each champion has. So it only matters *where* you keep things: what's
+somewhere else, the bots can't see. Then run this, it takes about 10 s:
+
+    node see.js ../index.html garen                  (or: node see.js ../index.html garen garen.js, while he isn't in the page yet)
+
+It lists what the bots will see of him and what's wrong. Ask yourself: is there anything a good player would watch for that isn't in the list?
+
+## Champions: where to keep what
+
+| What it is | Where it goes | What the bots get |
+|---|---|---|
+| Anything that lasts for a time, on him or on an enemy: a buff, a mark, stacks, the time to press again, a stage, a passive's own cooldown | `give(f, name, t, v)` or `lend()`. v is how much or how many | on or not, time left, v |
+| A number that goes up and down: fury, Grit, Ferocity, the cooldowns of Jayce's other form | `me.fury = 50` in setup(me). Always a plain number, never a time stamp | the number |
+| What lies or stands somewhere: axe, gate, blade, body, chain | `g.things.push({ owner: me, look: 'axe', x, y, t })`, with `a` if it points somewhere. Two at once need two looks | where it is, time left, direction |
+| The same, if it goes off there when t is up (Mordekaiser's E, Aatrox's chain, Irelia's blades) | also `by: c`, the cast it's from. It hits whoever its skill covers from x, y at angle a | the same, and which ways lead out of it |
+| What goes off around him when an effect ends, like Counter Strike | `r` and `by` on the effect | the same |
+| What flies | shoot(). `gear: true` hides it from every bot, only for what can't hurt | when and how close it passes |
+| A place in the arena that means something to him, like Rengar's bushes | `scenery` of his kit: `{ x, y, w, h }`, all the time or only while it's there. Two kinds of them need a `look` each | who's in there, the way in for both, how big it is, whose it is |
+| Another version of a key: a second press, a stage, a strengthened one, a form | an object from `now`, the same one every time, not a new one | a button of its own |
+
+On each skill, next to what the comment above the roster asks for:
+- `aim` and the shape have to be true, the bots dodge and aim by them. An area that's no line, cone or circle brings `covers(from, a, p)`, and its own fire() uses that as well.
+- `free: true` if it also makes sense to point it away from the enemy: dashes, blinks, what's put on the ground. Otherwise the bots only ever aim at and around them.
+- `frees: true` if it can be pressed while held, like Olaf's R. The bots can press it once they've had time to notice.
+- `power(me, foe) { ... }`: the damage it would do right now, before armor. Only if `dmg` isn't nearly all of it. That's how they know that something kills.
+- `aims(me, foe) { ... }`: only if the good places to aim at are special, as for Lunge. Up to 21 points { x, y }, always as many and in the same order.
+- `whom: ['friend', 'self']`: only for something that isn't for enemies, or not only. Without it, what's aimed is for enemies and what isn't is for himself. Nobody needs it in one against one.
+
+**Names.** The same thing has the same name for everybody: stun, air, root, hush (silence), slow, haste, quick, numb, ghost, parry, evade, shield, drift, stuck, shred (less armor), bare (less magic resist).
+Everything else needs a name that no other champion uses. **Keys.** Everything he can do goes through walking, attacking and Q W E R.
+**`brain`** has to use every skill and every second press, not brilliantly, but sensibly. The trained bots learn their first steps from it, and are measured against it.
+
+## Runes and items
+
+Nothing extra. The bots see what the HUD shows: `cd` (of `rest`), `on` (of `keep`, else `time`), `stacks` (of `most`), `up`, and what `stats` add up to. What it does is measured by describe.js. If an entry keeps
+something else a player would wait for, let one of these show it, as Grasp does with `stacks` and Aery with `up`. `when(k)` is for the scripted bots, the trained ones decide themselves.
+
+## What training can't live with
+
+Many fights run side by side, without pictures and in steps of 1/60 s instead of 1/120:
+- Nothing that changes during a fight is kept outside of the fighters, their gear and `g`: no variables next to a table, nothing written on `this` in a kit or a skill. Fighters with the same sheet share those.
+- No rule depends on what show() or say() put on the screen (moving what show() returned is fine). Time only from dt and g.t, no counting of steps. Chance only from Math.random().
+- Names, the meaning of v and the order of the skills stay as they are once the bots have learned them. Numbers may change: a little doesn't matter, after a lot of it give the bots another run (README.md).
+
+## Two examples: nothing is written for the bots, except where it says "add"
+
+| | in the code | the bots see |
+|---|---|---|
+| Camille Q | effects `precise`, `follow`, `charging`, `twofold` (v: 1, or 2 when it's the strong one), second press from `now` | each with its time left, that she can press again, that she reaches further |
+| W | aim 'cone' with range, inner, arc, exact. **Add** `power(me, foe) { return this.dmg + this.share * foe.max; }` | the cone and who's in it, 1.1 s ahead, and its damage |
+| E | aim 'line', `free: true`. Pulled and hanging are `me.dash`, the dive has `hit`, `r` and `by` | every direction to fire it in, how long she still hangs, where the dive will hit |
+| R, passive | `g.zones` with owner, x, y, r, t. Effect `adapted` for its rest, a shield with `only` | where it is and how long. Seconds until it's back, what kind of damage it stops |
+| Jax passive, W, R | `quick` (v grows with the stacks), `empower`, `third` (v: 0 to 2), `grand` | how fast he is, what the next attack will do, how long that holds |
+| E | `evade` with v: dodged so far, `r` and `by`, second press from `now`. **Add** `power()`: it grows with every attack he has dodged | that attacks won't work, when it goes off, which ways lead out of it, its damage by now |

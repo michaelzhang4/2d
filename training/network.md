@@ -1,0 +1,100 @@
+# The network
+
+One network plays every champion, at every level, with any runes and items, against any number of enemies and next to any number of friends. **One shared part looks at all things of a kind**: all fighters,
+all buttons, all runes and items, all places in the arena. So something new is handled by what's been learned about the others. On top of that each thing has a small part of its own, zero at first.
+
+## What it looks at, and what comes out
+
+    button    a skill, an attack or an item's button: its row + 16 numbers that change                                              -> 48
+              ready, cooldown, in reach, how far out of reach, damage now as a share of the target's health, rank, cost, at myself, at a friend ...
+    gear      for every rune and item that does something: its 4 rows x (cooling down, active, stacks, up), all added up             -> 32
+    place     a part of the arena that means something to someone, like Rengar's bushes: its kind's row + 16 numbers: who's in it, the
+              way in for me and for them, its middle, how big it is, whose it is. All places added up                                -> 32
+    set-up    the sheet (32 stats and the skills' ranks) + the champion's row + the rows of all runes and items, added up             -> 128
+    side      one of the others: 54 facts + what only his champion has + his buttons, added up + his gear. His set-up turns every
+              one of the 96 up or down                                                                                               -> 96
+    wide      me: 109 facts + what only my champion has + my buttons, added up + my gear + the places + the others. My set-up turns
+              every one up or down                                                                                                   -> 256
+    deep      one more shared layer                                                                                                  -> 192
+
+    scores    16 ways to walk and standing still: straight from "deep"
+              each button at each target: how well its 48 numbers fit what "deep" is looking for (48 numbers, multiplied and added up)
+              where to aim: 21 places round that target and 16 directions, from "deep", the button and that target. Only for the button it has chosen
+              my champion's own part: deep -> 32 -> all of these. It's added to the shared scores
+
+- **Any number, any order.** Runes, items, buttons and places are added up, so their order can't matter and an empty slot is a zero. Level and skill ranks are plain numbers, so level 4 or 11 is something in between.
+- **Directions** count from the enemy. 16 are enough to walk: getting into a bush of 260 takes .015 s longer than the straight way. Six minutes of rewarding nothing but standing in one: 87% of the time in it.
+- **An action is a button together with a target.** With one enemy that's a short list, with two it's longer. Nothing in the network counts how many there are [2]. A button says whom it's for: an enemy,
+  a friend, myself. None of today's needs to, a later one that heals a friend writes `whom: ['friend', 'self']` into its skill.
+- **The set-up comes in twice**: it turns the layers up and down (that's how one network plays Electrocute and Conqueror differently), and what's ready or running comes in as facts.
+- **The judge**, which says during training how good a moment is, has the same parts, only wider, with weights of its own. It looks at every fighter through the same eye and takes the largest numbers over
+  all enemies, and over all friends. So it knows the truth, takes any number of fighters, and grows along.
+
+## How it learns
+
+- Ten decisions a second. It sees its enemy .2 to .3 s late and can't see a quick cast before it's fired, like a person. A win is +1, a loss -1, nobody after 60 s -.5 for both, plus half of every change
+  in (my share of health - theirs). The method is PPO. What happens a second later counts 3% less.
+- The first 20 million decisions are a copy of the scripted bots. After that 60% of the fights are against itself, 25% against older versions, mostly those it loses to, 15% against the scripted bots.
+- Set-ups: 65% popular ones (rare picks more often than people play them), 20% with one piece swapped, 10% anything that's legal, 5% none.
+- A test every 50 million, in pairs with swapped sides. Goals against the scripted "hard" bots: 80% on average and nobody under 65 (small version: 70 and 55), odd set-ups at most 4 points worse (8).
+
+## Runes, items and buttons have a description
+
+`describe.js` plays **the same moment twice, once with the thing and once without**, and writes down what's different. For a rune or an item that's 8 scenes (attacking, using skills, both, being attacked,
+me at 25% health, them at 25%, walking and then fighting, pressing its button), each with 4 champions at 2 levels: damage by type, health, shield, speed, cooldowns ... For a skill or an attack it's 8 moments
+from real fights, played on for 2.5 s with pressing it and without: damage, stun, shield, who's where. Plus what the game says about it: stats, range, width, speed, cast time. About 140 and 125 numbers,
+from the page alone. What only one or two things have isn't in it, that would be a name tag. Two small layers turn them into the thing's row when the weights are written for the page. A fight pays nothing for it.
+
+**New runes and items: the description helps, but not much [3].** 24 were left out, 12 at a time. From fights with all the others the network learned to guess how much damage falls in the next 3 seconds, then
+it met them. Error of its guess in 220,000 moments of 5,000 other fights, two tries (1 is always guessing the average): .308 when it only has a name for them, .301 with the description (better by .006 +-.002),
+.277 when it has learned them like everything else. So a description says a fifth of what there is to learn (21 +-6%), as much as 10 to 50 fights with the thing. Starting over
+with 50 fights for each: .468. An unknown item isn't a big problem even without a description: most of what it does is in the sheet anyway, as damage, health or armor.
+
+**A new champion: what helps is that everybody shares the buttons.** Six were left out, three at a time (Camille, Mordekaiser, Rengar, then Darius, Ezreal, Yasuo). The network learned to copy the scripted
+bots of the others for 3 minutes, then of these with few decisions. Fights won against the scripted "hard" bots, in percent (50 would be a perfect copy):
+
+| | never seen | after 1,000 decisions (100 s of play) | after 5,000 (8 min) | known all along |
+|---|---|---|---|---|
+| **this network** | 35.0 | 37.0 | 37.2 | 38.5 |
+| runes, items and buttons only as names | 33.6 | 34.4 | 35.0 | 37.2 |
+| the kind before: a list with a place for every champion's every button | 16.2 | 30.6 | 30.7 | |
+| starting over: this kind / the kind before | | 29.9 / 9.5 | 28.8 / 9.0 | |
+
+Each is 1,200 or 2,400 fights, +-1.0 to 1.4. So it plays somebody unknown nearly as well as if it had always known him. The buttons' descriptions aren't a clear win: 3 to 5 points in one of two tries, none in
+the other, and it copies a little worse with them. A description of the champion himself added nothing, so he only has a row of his own. Starting him from the average or the most similar one didn't either.
+
+## Something new: `grow`
+
+`learn.py --grow` takes a saved state and a newer page. Everything has a name (champion, rune, item, effect, skill form, fact), so it's matched by name, never by place. The names are saved
+with the network, so this also works when the network itself has got a new part since. The places in the arena were the test of that.
+
+- **What's known** keeps its weights, its description and its scale. If its code has changed, it's described again. **What's gone** is dropped.
+- **What's new** has nothing of its own yet, new facts are new inputs with weight zero. So every fight without something new is decided as before, to the 6th digit. OpenAI Five went on like that through
+  twenty changes of game and network in 10 months. They reckon 40 without it [1].
+- The training after that gives everything new more fights: a new champion a quarter of them, new gear a place in nearly a quarter of the set-ups. A new champion begins with 1.1 million decisions as a
+  copy of his scripted bot. The old network looks over its shoulder: in fights without anything new, straying from it costs something, less and less over 100 million. And every test has a line old against new.
+
+## 2v2
+
+- The frame: directions count from "the one I'm dealing with". That's the nearest enemy, but it only changes when somebody is 150 closer, or everything would turn round from one moment to the next.
+  Further enemies and friends go through the same shared part, the largest number of each of the 96 is taken over them, and that comes in through two layers of its own.
+- `grow --team 2` adds those two layers with zeros. **So on the first day a bot plays 2v2 like a 1v1 against the one it's dealing with**, dodges everybody's shots already, and learns the rest from there.
+  An empty place changes nothing. In StarCraft fights a network built from such parts went on to other numbers of units up to 100 times faster than starting over [4].
+- Training: health counts half as my own and half as my side's, a win counts for both. One of three fights stays 1v1, so that it isn't forgotten.
+- **What the game needs for it** (nothing of this is built). `.foe` is in 46 places of the engine and the bots, 37 of the champions and gear, 11 of the page:
+  1. `newGame` with teams. A fight is over when a whole side is down, and who's down stays in g.fighters with hp 0. In play.js, make() is the one place that calls it.
+  2. `me.foe` stays, but means "the one I'm dealing with" and may change, though not from one moment to the next. The bots set it before every order, a player with the mouse. What's on its way keeps the old one.
+  3. Everything that hits whoever is there has to ask for all enemies: shots, areas, dashes with hit(), things on the ground, zones, auras. Skills for friends need `whom` and a way to say who's meant.
+  4. Effects on an enemy (Zed's mark, Darius's bleed) need to know whose they are.
+  5. The step decides the order of four fighters by chance. Scripted bots pick a target. Menu, set-ups, keys and drawing for four.
+
+## Size and speed
+
+- **In the page:** 668,000 weights, a byte each. That's .96 million characters instead of .42, and index.html gets 1.4 million long. With two on a side 718,000.
+- **One decision** (best tenth of many pieces, on a computer full of other programs): 75 us for looking, 158 for the network, 340 without WebAssembly. Today's bots: 196 for both. The aim, well under 100, is
+  missed, but a fight only needs 20 a second, half a percent of one thread. Two against two needs 40, at 159 and 262 us. How long the training takes is in README.md.
+
+## Sources
+
+[1] OpenAI Five: arxiv.org/abs/1912.06680 (surgery: 3.3, 4.2, appendix B. The same layers for allied and enemy heroes: appendix H). [2] Honor of Kings, 40 heroes, the state asks and the units answer to
+find the target: arxiv.org/abs/2011.12692. [3] A card game, arxiv.org/abs/2407.05879: for known cards descriptions and names are equally good (68%), for unknown ones it's 43% against 24%. [4] arxiv.org/abs/2101.08001
