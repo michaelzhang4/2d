@@ -35,9 +35,10 @@ then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5
 
 - **See how it's doing:** `runs/main/log.txt`. A line starting with TEST comes every 50 million decisions: how many fights out of 100 it wins against the scripted "hard" bots, both with gear, for each champion.
   It ends by itself after 1.8 billion decisions. 300 million (`--until 300e6`) is a small version.
-- **What to expect:** the first TEST comes after the 20 million copied decisions, with around 40%, because a copy is worse than what it copies. From there it has to rise. In a first try of 20 minutes it was 35% after
-  3 million copied ones, 46% after 6 million and 49% after 9 million. **If it isn't above 50% at 50 million and higher still at 100 million, something's wrong:** stop it and look for the mistake.
+- **What to expect:** the first TEST comes after the 20 million copied decisions, with around 40%, because a copy is worse than what it copies. From there it has to rise. On 25 December 2026
+  it was 35% after 3 million copied ones, 46% after 6 million, 49% after 9, 54% after 19, 57% after 29, 60% after 49 and 61% after 69. **If it isn't above 50% at 50 million and higher still at 100 million, something's wrong:** stop it and look for the mistake.
 - **Other heavy programs should be off.** The training gives way to everything else, so next to a game or a video render it nearly stands still.
+  With 4 workers it also takes about 1.5 GB of memory.
 
 When it's done, or in between:
 
