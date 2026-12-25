@@ -30,7 +30,15 @@ os.makedirs(os.path.join(a.run, 'versions'), exist_ok=True)
 at = lambda *p: os.path.join(a.run, *p)
 def say(*words):
     line = time.strftime('%H:%M:%S ') + ' '.join(str(w) for w in words); print(line, flush=True)
-    with open(at('log.txt'), 'a', encoding='utf8') as f: f.write(line + '\n')
+    try:
+        with open(at('log.txt'), 'a', encoding='utf8') as f: f.write(line + '\n')
+    except OSError: pass                                   # somebody has it open. No reason to stop
+def patient(do, *files):                                   # a virus scanner may hold a file that has just been written
+    for left in reversed(range(60)):
+        try: return do(*files)
+        except PermissionError:
+            if not left: raise
+            time.sleep(.5)
 def node(script, *args): return subprocess.run(['node', os.path.join(HERE, script), *args], check=True, stdout=subprocess.PIPE, encoding='utf8').stdout
 def write(name, what):
     with open(at(name), 'w', encoding='utf8') as f: json.dump(what, f)
@@ -39,9 +47,16 @@ def load(name):
     with open(name, encoding='utf8') as f: return json.load(f)
 
 # ---- where we are: a run that goes on, a copy of another one, one that grows, or a new one ----
-if os.path.exists(at('stop')): os.remove(at('stop'))
+for name in 'stop', 'stop.txt':
+    if os.path.exists(at(name)): os.remove(at(name))
 BOTH = 'who', 'gear'; other = lambda was, now: [k for i in BOTH for k in now[i] if was[i].get(k, now[i][k]) != now[i][k]]      # known already, but with other code than before
-first = not os.path.exists(at('state.pt')); source = at('state.pt') if not first else a.grow or a.start; state = torch.load(source, map_location='cpu', weights_only=True) if source else None; growing = first and bool(a.grow)
+saves = [at(name) for name in ('state.pt', 'state.old.pt') if os.path.exists(at(name))]; first, state = not saves, None      # the computer may have gone off while it was saving. Then the one before that is whole
+for source in saves or [f for f in (a.grow or a.start,) if f]:
+    try: state = torch.load(source, map_location='cpu', weights_only=True); break
+    except Exception as e: say(f'{source} is broken: {str(e).splitlines()[0]}')
+else:
+    if saves or a.grow or a.start: raise SystemExit('nothing to go on from')
+growing = first and bool(a.grow)
 if state: page, champs = a.page or state['page'], a.champs or state['champs']; eyes, about = state['eyes'], state['about']
 else: page, champs = a.page, a.champs
 if growing or not state:                                   # what do they look at, and what is everything? The scripts find that out from the page. What's known already keeps its names and numbers
@@ -92,7 +107,7 @@ if growing:
 elif state:
     bot.load_state_dict(state['bot']); judge.load_state_dict(state['judge']); opt.load_state_dict(state['opt']); n.update(state['n'])
     if first: n['version'] = n['broken'] = 0               # a copy starts with the skill of the one it comes from, but plays against that one only
-    else: pool, best, level, fresh = state['pool'], state['best'], state['level'], state['fresh']; a.copy = state['copy']
+    else: pool, best, level, fresh = {k: v for k, v in state['pool'].items() if os.path.exists(at('versions', k)) and os.path.getsize(at('versions', k)) == bot.floats().nbytes // 2}, state['best'], state['level'], state['fresh']; a.copy = state['copy']
     if fresh and not first: fresh['changed'] += changed
 eyes, about = now_eyes, now_about
 if a.check or a.toy or a.special: a.copy = 0                # these don't start with copying the scripted bots
@@ -104,15 +119,20 @@ own = [p for net in (bot, judge) for k, p in net.named_parameters() if k.endswit
 say(f"{'has grown' if growing else 'goes on' if state else 'starts'}: {z.CH} champions, {z.G} runes and items, {z.B} buttons, {sum(p.numel() for p in bot.parameters()) / 1e3:.0f}k weights, judge {sum(p.numel() for p in judge.parameters()) / 1e3:.0f}k, {z.row} numbers a decision, {n['learned'] / 1e6:.1f} million learned so far")
 
 def save():
-    torch.save({'eyes': eyes, 'about': about, 'page': page, 'champs': champs, 'bot': bot.state_dict(), 'judge': judge.state_dict(), 'opt': opt.state_dict(), 'order': {'bot': [k for k, _ in bot.named_parameters()], 'judge': [k for k, _ in judge.named_parameters()]}, 'names': {'bot': places(z, about, True), 'judge': places(z, about, False)},
-        'n': n, 'pool': pool, 'best': best, 'level': level, 'copy': a.copy, 'fresh': fresh, 'until': a.until if a.special else None}, at('state.new'))
-    if os.path.exists(at('state.pt')): os.replace(at('state.pt'), at('state.old.pt'))      # should the computer go off in the middle of this, one of them is whole
-    os.replace(at('state.new'), at('state.pt')); bot.floats().tofile(at('last.f32')); write('eyes.json', eyes)
+    with open(at('state.new'), 'wb') as whole:
+        torch.save({'eyes': eyes, 'about': about, 'page': page, 'champs': champs, 'bot': bot.state_dict(), 'judge': judge.state_dict(), 'opt': opt.state_dict(), 'order': {'bot': [k for k, _ in bot.named_parameters()], 'judge': [k for k, _ in judge.named_parameters()]}, 'names': {'bot': places(z, about, True), 'judge': places(z, about, False)},
+            'n': n, 'pool': pool, 'best': best, 'level': level, 'copy': a.copy, 'fresh': fresh, 'until': a.until if a.special else None}, whole)
+        whole.flush(); os.fsync(whole.fileno())            # on the disk before it counts, or a power cut may leave a file full of zeros
+    if os.path.exists(at('state.pt')): patient(os.replace, at('state.pt'), at('state.old.pt'))      # should the computer go off in the middle of this, one of them is whole
+    patient(os.replace, at('state.new'), at('state.pt')); bot.floats().tofile(at('last.f32')); write('eyes.json', eyes)
+    for name in set(os.listdir(at('versions'))) - pool.keys():      # not any earlier, or a run that goes on from here would miss their files
+        try: os.remove(at('versions', name))
+        except OSError: pass
 def keep():                                                # an older version to play against. The newest ones stay, further back only every second, fourth ... one
     n['version'] += 1; name = str(n['version']); bot.floats().astype('<f2').tofile(at('versions', name)); pool[name] = .5
     ages = sorted(pool, key=int, reverse=True)
     for i in range(8, len(ages) - 1):
-        if len(ages) > 32 and int(ages[i]) % 2 ** min(6, (i - 4) // 4): pool.pop(ages[i]); os.remove(at('versions', ages[i])); break
+        if len(ages) > 32 and int(ages[i]) % 2 ** min(6, (i - 4) // 4): pool.pop(ages[i]); break
 version = lambda name: np.fromfile(at('versions', name), '<f2').astype('<f4').tobytes()
 
 # ---- the workers ----
@@ -156,11 +176,19 @@ class Worker(threading.Thread):
                     while 'testing' in out: out = s.read()[0]
                     s.testing = False; tests.put(out); continue
                 load, data = [[0, 'now']], [now]
-                if pool and (block % 16 == 0 or any(v not in pool for v in s.slots.values())):
+                if pool and (not s.slots or block % 16 == 0 or any(v not in pool for v in s.slots.values())):
                     for v in range(1, a.versions): s.slots[v] = older(); load.append([v, s.slots[v]]); data.append(version(s.slots[v]))
                 began = time.time(); s.send({'play': True, 'plan': plan(), 'load': load}, *data); letter, out = s.read(); letter['took'] = time.time() - began; blocks.put((letter, out)); block += 1
         except Exception as e: blocks.put((s, e))
 blocks, tests, waiting, deaths = queue.Queue(maxsize=2 * a.workers), queue.Queue(), collections.deque(), collections.deque(maxlen=20)
+def rest(seconds):                                         # there may be too little memory for a while, because of other programs
+    until = time.time() + seconds
+    while time.time() < until and not enough(): time.sleep(1)
+def hire(no):
+    while True:
+        try: return Worker(no)
+        except OSError as e: say(f"worker {no} can't start: {e!r}"); rest(60)
+        if enough(): return crew[no]
 def take(wait):                                            # one more block, if there is one within that many seconds. Looks after the workers on the way
     for w in crew:
         if time.time() - w.heard > 1200: say(f'worker {w.no} has said nothing for 20 minutes'); w.heard = time.time(); w.p.kill()
@@ -168,9 +196,11 @@ def take(wait):                                            # one more block, if 
     except queue.Empty: return
     if isinstance(x, Worker):
         say(f'worker {x.no} stopped: {data!r}'); deaths.append(time.time())
-        if len(deaths) == 20 and deaths[-1] - deaths[0] < 1800: raise data      # there's something seriously wrong
+        if len(deaths) == 20 and deaths[-1] - deaths[0] < 1800:
+            if n['seen'] == seen_first: raise data         # it has never worked
+            say('so many have stopped that this waits for ten minutes'); deaths.clear(); rest(600)
         if x.testing: tests.put(None)
-        x.p.kill(); crew[x.no] = Worker(x.no)
+        x.p.kill(); crew[x.no] = hire(x.no)
     else: broken(x['errors']); waiting.append((x, data))
 def broken(errors):
     n['broken'] += len(errors)
@@ -279,9 +309,9 @@ def test():                                                # each champion again
 rows = []
 if a.special and first: keep()
 if growing: save()
+seen_first = n['seen']; began, saved, told_, kept, seen0, busy, learned0 = time.time(), time.time(), time.time(), n['learned'], n['seen'], 0, n['learned']; last = {}
+enough = lambda: time.time() - began > a.minutes * 60 or os.path.exists(at('stop')) or os.path.exists(at('stop.txt'))      # Explorer likes to call it stop.txt
 crew = [Worker(i) for i in range(a.workers)]
-began, saved, told_, kept, seen0, busy, learned0 = time.time(), time.time(), time.time(), n['learned'], n['seen'], 0, n['learned']; last = {}
-enough = lambda: time.time() - began > a.minutes * 60 or os.path.exists(at('stop'))
 try:
     while n['learned'] < a.until and not enough():
         if not waiting: take(5)

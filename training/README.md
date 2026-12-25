@@ -10,10 +10,17 @@ Until the first training is done, the game still has the older bots, who know fi
 ## Setting it up
 
 Needs Node (22 is here) and Python with PyTorch and numpy (here that's Python 3.13. If `python` says that there's no torch, it's another one: write `py -3.13` instead). On another computer: `pip install numpy`,
-then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5 GB), and an Nvidia card with 3 GB free. Then, in this folder, see whether everything fits together. That takes about 5 minutes:
+then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5 GB), and an Nvidia card with 4 GB free. Then, in this folder, see whether everything fits together. That takes about 5 minutes:
 
     node eyes.js ../index.html eyes.json
     node check.js ../index.html eyes.json
+
+## Before it runs for hours
+
+- **Restart the computer, then pause Windows Update** (Settings > Windows Update > Pause updates). If an update is waiting for a restart, Windows may do that by itself at night, and nothing starts the training
+  again. One was waiting here on 25 December 2026.
+- It mustn't go to sleep: Settings > System > Power. The screen may.
+- Leave the window open. Closing it is like a power cut: what it has learned since it last saved is gone, 10 minutes at most.
 
 ## Training
 
@@ -21,9 +28,15 @@ then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5
 
 - **First it looks at the page** and tries out every rune, item and skill, about 5 minutes. After that there's a line every minute.
 - **Pause:** Ctrl+C, or a file called `stop` in `runs/main`. It saves first. It also saves every 10 minutes, so a power cut costs 10 minutes at most.
-- **Go on:** the same line again. `--workers` can be different every time: as many as there are free threads, up to 8.
+- **Go on:** the same line again. `--workers` can be different every time: as many as there are free threads, up to 8. So it can also run only at night.
+- **If it ends with an error**, because the graphics driver has crashed for example, the same line goes on as well. In PowerShell this one does that by itself:
+
+      do { python learn.py --run runs/main --page ../index.html --workers 8; if ($LASTEXITCODE) { Start-Sleep 60 } } while ($LASTEXITCODE)
+
 - **See how it's doing:** `runs/main/log.txt`. A line starting with TEST comes every 50 million decisions: how many fights out of 100 it wins against the scripted "hard" bots, both with gear, for each champion.
   It ends by itself after 1.8 billion decisions. 300 million (`--until 300e6`) is a small version.
+- **What to expect:** the first TEST comes after the 20 million copied decisions, with around 40%, because a copy is worse than what it copies. From there it has to rise. In a first try of 20 minutes it was 35% after
+  3 million copied ones, 46% after 6 million and 49% after 9 million. **If it isn't above 50% at 50 million and higher still at 100 million, something's wrong:** stop it and look for the mistake.
 - **Other heavy programs should be off.** The training gives way to everything else, so next to a game or a video render it nearly stands still.
 
 When it's done, or in between:
@@ -61,17 +74,20 @@ On the first day it plays like one against one, and learns the rest from there. 
 
 ## How long it takes
 
-| | nothing else running, 8 workers | the same, 4 workers | other programs use 8 of 12 threads, 4 workers |
+| | nothing else running, 8 workers | the same, 4 workers | other programs want all 12 threads, 6 workers and `--hurry` |
 |---|---|---|---|
-| small version, 300 million decisions | 3 to 4 hours | 4 to 5 hours | 6 hours |
-| good version, 1.8 billion | 18 to 24 hours | 24 to 30 hours | 40 hours |
-| 100 million more, after something new | about 1 hour | 1.5 hours | 2 hours |
+| small version, 300 million decisions | 3 to 4 hours | 4 to 5 hours | 9 hours |
+| good version, 1.8 billion | 18 to 24 hours | 24 to 30 hours | 50 hours |
+| 100 million more, after something new | about 1 hour | 1.5 hours | 3 hours |
 
-This is worked out, because other programs kept the computer busy all day when it was written. Measured: with 3 of 12 threads free a worker makes 6,300 decisions a second (8,100 in the best one), with 2 free two
-workers make 3,800 each. The graphics card, an old GTX 1080, learns from 31,000 a second at most, so more workers wouldn't help. `log.txt` says after a few minutes how fast it really is. Four of five
-decisions are learned from: with 25k a second the good version takes 1,800,000 / (25 x 0.8 x 3,600) = 25 hours.
+The last column was measured: 9,800 decisions a second to learn from, tests included. The others are worked out, because other programs kept the computer busy all day when this was written. A worker makes 5,800
+decisions a second (170 us each) with one of the 6 cores to itself, and two workers on the same core make 2,700 each (350 us). So 8 of them make about 31,000, and four of five are learned from: 1,800,000 / (31 x 0.8 x 3,600)
+= 20 hours, plus half an hour of tests. More workers wouldn't help, there are only 6 cores. The graphics card, an old GTX 1080, isn't the limit, it can learn from 37,000 a second. `log.txt` says after a few
+minutes how fast it really is.
 
-- **On a full computer it takes many times as long**, because it gives way to everything else.
+- **One night** of 8 hours brings about 700 million decisions if nothing else is running, more than twice the small version, and 280 million next to other programs. The next evening it goes on where it was, so the
+  good version takes three nights.
+- **On a full computer** it gives way to everything else and nearly stands still. `--hurry` runs it at the same priority as other programs, but then they get slower.
 - **It can stop before the end.** If the TEST lines haven't got any better for 200 million decisions, it's done. `best.f32` is always the best so far.
 
 ## What's what

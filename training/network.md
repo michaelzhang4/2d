@@ -35,7 +35,8 @@ all buttons, all runes and items, all places in the arena. So something new is h
 - Ten decisions a second. It sees its enemy .2 to .3 s late and can't see a quick cast before it's fired, like a person. A win is +1, a loss -1, nobody after 60 s -.5 for both, plus half of every change
   in (my share of health - theirs). The method is PPO. What happens a second later counts 3% less.
 - The first 20 million decisions are a copy of the scripted bots. After that 60% of the fights are against itself, 25% against older versions, mostly those it loses to, 15% against the scripted bots.
-- Set-ups: 65% popular ones (rare picks more often than people play them), 20% with one piece swapped, 10% anything that's legal, 5% none.
+- Set-ups: 35% popular ones (rare picks more often than people play them), 20% popular items with any runes, 15% popular runes with other items, 25% anything that's legal, 5% none.
+  So 45% have a random keystone and 40% other items: the bots are there to try set-ups out, not only the usual ones.
 - A test every 50 million, in pairs with swapped sides. Goals against the scripted "hard" bots: 80% on average and nobody under 65 (small version: 70 and 55), odd set-ups at most 4 points worse (8).
 
 ## Runes, items and buttons have a description

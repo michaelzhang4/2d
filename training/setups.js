@@ -1,5 +1,5 @@
 'use strict';
-// Which set-ups the bots meet: popular ones by how often people pick them (picks-runes.json and picks-items.json), popular ones with a piece swapped, any legal one, or none.
+// Which set-ups the bots meet: popular ones by how often people pick them (picks-runes.json and picks-items.json), popular ones with other runes or items, any legal one, or none.
 // What isn't in the game any more is left out.
 const fs = require('fs'), path = require('path'), R = f => JSON.parse(fs.readFileSync(path.join(__dirname, f), 'utf8')).champions;
 const runes = R('picks-runes.json'), items = R('picks-items.json');
@@ -43,14 +43,16 @@ module.exports = ({ RUNES, SHARDS, ITEMS, FIGHTS, ORDER, newGame }) => {
     for (let n = 0; n < 12 && out.length < 6; n++) { const id = any(Object.keys(ITEMS)); if (ITEMS[id].gold <= left && !out.some(o => clash(o, id))) { out.push(id); left -= ITEMS[id].gold; } }
     return out;
   }
-  // A popular set-up with one thing changed: another keystone page, or another item in place of the dearest one
-  function swapped(who, lv) {
-    const s = popular(who, lv, .5), at = s.items.reduce((m, id, i) => id && (m < 0 || ITEMS[id].gold > ITEMS[s.items[m]].gold) ? i : m, -1);
-    if (Math.random() < .5 || at < 0) return { ...s, runes: anyPage() };
+  // Another item of the same kind in place of the dearest one
+  function otherItem(s) {
+    const at = s.items.reduce((m, id, i) => id && (m < 0 || ITEMS[id].gold > ITEMS[s.items[m]].gold) ? i : m, -1); if (at < 0) return s;
     const fits = Object.keys(ITEMS).filter(id => ITEMS[id].kind === ITEMS[s.items[at]].kind && id !== s.items[at] && !s.items.some((o, i) => i !== at && o && clash(o, id)));
     if (fits.length) s.items[at] = any(fits);
     return s;
   }
+  const otherRunes = s => ({ ...s, runes: anyPage() });
+  // A popular set-up with one thing changed: other runes with any keystone, or another main item
+  const swapped = (who, lv) => { const s = popular(who, lv, .5); return s.items.some(Boolean) && Math.random() < .5 ? otherItem(s) : otherRunes(s); };
   // A popular set-up with this rune or item in it, for something new that has to be learned. levels: at which ones people could have it
   const levels = id => { const l = FIGHTS.filter(lv => !ITEMS[id] || gold(lv) >= ITEMS[id].gold * .8); return l.length ? l : [FIGHTS.at(-1)]; };
   function having(who, lv, id) {
@@ -61,6 +63,14 @@ module.exports = ({ RUNES, SHARDS, ITEMS, FIGHTS, ORDER, newGame }) => {
     if (same >= 0) kept.splice(same, 1);
     return { ...s, items: [...kept.slice(0, 5), id] };
   }
-  const meet = (who, lv) => { const r = Math.random(); return r < .65 ? popular(who, lv, .5) : r < .85 ? swapped(who, lv) : r < .95 ? { runes: anyPage(), items: anyBag(lv) } : undefined; };
+  // What the training fights with. It's meant to play anything well, not only what people pick: 45% have any keystone and any runes, 40% have other items
+  function meet(who, lv) {
+    const r = Math.random(), s = popular(who, lv, .5);
+    if (r < .35) return s;
+    if (r < .55) return otherRunes(s);
+    if (r < .62) return otherItem(s);
+    if (r < .70) return { ...s, items: anyBag(lv) };
+    return r < .95 ? { runes: anyPage(), items: anyBag(lv) } : undefined;
+  }
   return { popular, typical, swapped, meet, anyPage, anyBag, having, levels, keystones };
 };

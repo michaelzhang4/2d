@@ -182,6 +182,7 @@ function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
 
   function run({ next, over = () => {}, heat = 1, row = null, limit = 60, ticks = Infinity, step: after, heard, broken = o => console.error('A fight broke off:', JSON.stringify(o)) }) {
     const to = row ? row.X : X, start = row ? row.at : j => j * ROW;
+    const before = Array(side).fill(null);                 // everybody's health at the last decision, for the reward
     // does something for every fight that's going on
     const each = go => { for (let n = 0; n < side; n++) if (games[n] && !games[n].over) try { go(games[n], n); } catch (e) { broken({ fight: games[n].fight, t: games[n].t, error: String(e.stack).split('\n').slice(0, 3).join(' ') }); games[n].over = games[n].broken = true; } };
     for (let t = 0; t < ticks; t++) {
@@ -215,6 +216,7 @@ function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
         }
       });
       each((g, n) => {
+        before[n] = [[share(g, 0), share(g, 1)], row ? g.fighters.map(left) : null];      // before anybody presses: a skill without a cast time hits and heals at that very moment
         for (let i = 0, turn = Math.floor(Math.random() * g.fighters.length); i < g.fighters.length; i++) {        // who presses first is up to chance, as in the game
           const m = (i + turn) % g.fighters.length, f = g.fighters[m];
           if (f.bot < 0 || !f.wakes) continue;
@@ -225,7 +227,7 @@ function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
       });
       const from = DID.length;                             // what the network has pressed itself comes before that
       each((g, n) => {
-        const was = [share(g, 0), share(g, 1)], mine = row ? g.fighters.map(left) : null;
+        const [was, mine] = before[n];
         if (row) for (const f of g.fighters) if (f.bot < 0) f.saw = { x: f.x, y: f.y };
         for (let i = 0; i < steps && !g.winner; i++) step(g, dt);
         if (after) after(g);
