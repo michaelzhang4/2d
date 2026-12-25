@@ -17,8 +17,8 @@ for (let i = 0, k; i < rest.length; i++) { if (rest[i].startsWith('--')) { k = r
 if (!opt.hurry) os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
 if (!what || !opt.page || !opt.weights) { console.log(fs.readFileSync(__filename, 'utf8').split('\n').filter(l => l.startsWith('//')).map(l => l.slice(3)).join('\n')); process.exit(1); }
 const eyes = JSON.parse(fs.readFileSync(opt.eyes || path.join(path.dirname(opt.weights), 'eyes.json'), 'utf8')), foes = eyes.who, who = opt.who ? opt.who.split(',') : foes;
-// Also hears of every hit that got through
-const HEAR = `const HITS = []; { const was = hurt; hurt = (g, f, me, dmg, hit) => { const ok = was(g, f, me, dmg, hit); if (ok) HITS.push({ g, t: g.t, me, how: hit.how, gear: !!hit.gear, dmg: hit.dmg }); return ok; }; }`;
+// Also hears of every hit that got through. Only one test needs them, and they'd keep every fight in memory
+const HEAR = `const HITS = []; { const was = hurt; hurt = (g, f, me, dmg, hit) => { const ok = was(g, f, me, dmg, hit); if (ok && ${what === 'ways'}) HITS.push({ g, t: g.t, me, how: hit.how, gear: !!hit.gear, dmg: hit.dmg }); return ok; }; }`;
 const w = play.open(opt.page, eyes, { champs: opt.champs || [], old: what === 'old', want: 'HITS, CHAMPS, trainedFor' + (what === 'old' ? ', OLD' : ''), more: HEAR }), S = require('./setups.js')(w);
 w.seed(+opt.seed);
 const mine = opt.weights === 'random' ? W.random(eyes) : W.load(opt.weights), hall = play(w, eyes, { side: +opt.side, versions: 2, dt: 1 / +opt.dt });
