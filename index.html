@@ -27,8 +27,6 @@
   .go { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; padding: 10px 34px; }
   .options { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 22px; }
   .options h1 { width: 100%; text-align: center; }
-  #news { display: block; font-size: 13px; font-weight: 400; color: var(--dim); }      /* how good the trained AI is by now, filled in when a new one is published */
-  #news:empty { display: none; }
   #more, #list { font-size: 13px; padding: 5px 12px; }
   .tapped, #list, .seg.tab, .seg.shelf, #setup > .bar > i, .read { display: none; }
   @media (pointer: coarse) { .options label, .keyed { display: none; } #menu:not(.watch) .tapped { display: block; } }
@@ -210,8 +208,7 @@
     .screen { --v: 8px; --h: 8px; }
     .screen button { padding: 6px 9px; font-size: 13px; line-height: 1.3; }
     #menu { gap: 8px; }
-    #menu h1 { display: flex; align-items: center; gap: 10px; order: -2; width: auto; margin-right: auto; font-size: 17px; text-align: left; white-space: nowrap; }
-    #news { font-size: 11px; line-height: 1.2; white-space: normal; }
+    #menu h1 { order: -2; width: auto; margin-right: auto; font-size: 17px; text-align: left; }
     #more { order: -1; }
     #menu .options { justify-content: space-between; width: 100%; gap: 8px; }
     #go { position: sticky; bottom: 0; background: var(--bg); box-shadow: 0 50px var(--bg); }      /* down to the edge of the screen */
@@ -272,9 +269,8 @@
     .read p { margin-top: 3px; }
     .read dl { font-size: inherit; }
   }
-  @media (max-width: 700px) and (orientation: landscape) { #news { display: none; } }
   @media (max-width: 700px) and (orientation: portrait) {
-    #menu h1 { flex: 1 1 50%; }                          /* so the levels stay next to the mode */
+    #menu h1 { flex-basis: 50%; }                          /* so the levels stay next to the mode */
     #setup h1 ~ .seg:not(.tab) { display: none; }
     #setup .tab { order: 1; width: 100%; }
     #setup .tab button { flex: auto; }
@@ -324,7 +320,7 @@
 
 <main id="menu" class="screen">
   <div class="options">
-    <h1>lil 2d dark souls<small id="news">Trained&nbsp;AI:&nbsp;63% vs&nbsp;Hard,&nbsp;Dec&nbsp;25</small></h1>
+    <h1>lil 2d dark souls</h1>
     <div class="seg" data-set="mode"><button data-v="play">You vs AI</button><button data-v="watch">AI vs AI</button></div>
     <div class="seg" data-set="lv"><button data-v="1">Level 1</button><button data-v="2">2</button><button data-v="3">3</button><button data-v="6">6</button><button data-v="9">9</button></div>
     <label><input type="checkbox" id="quick" checked> Quick cast</label>
