@@ -44,7 +44,7 @@ module.exports = (file, { want = 'newGame, step', champs = [], quiet = false, fa
   fast = (fast || faster) && quicken(FAST); faster = faster && fast && quicken(FASTER);
   if (eyes) sim = swapBots(sim, eyes, old ? block('weights') : '');
   let code = [sim, block('champions'), ...champs.map(read), block('runes'), block('items'), weights ? block('weights') : '', fast ? ALIKE : '', faster ? GHOSTS : '', more, `return { ${want} };`];
-  if (faster) { code = code.map(everywhere); code[0] = EFFECTS(code.join('\n')) + code[0]; }
+  if (faster) { code = code.map(everywhere); code[0] = EFFECTS(code.join('\n')) + read(path.join(__dirname, 'alike.js')) + code[0]; }
   Math.random = roll;
   return Object.assign(new Function(code.join('\n'))(), { text: code, faster, seed, dice: v => { const old = state; if (v !== undefined) state = v; return old; } });
 };

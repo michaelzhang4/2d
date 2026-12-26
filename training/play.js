@@ -1,13 +1,13 @@
 'use strict';
-// Plays many fights side by side, ten decisions a second, with the bots of bots.js and one run of the network for everybody. The training workers and the tests both use it.
-//   const hall = play(w, eyes, { side: 64, versions: 4 })
+// Fights between the bots of bots.js, ten decisions a second. The tests play many of them side by side, with one run of the network for everybody. In training the network is on the card,
+// and worker.js plays the fights with stage() below.
+//   const hall = play(w, eyes, { side: 64, versions: 2 })
 //   hall.load(v, floats): the weights of version v, all of bots.js's parts one after the other
-//   hall.run({ next, over, heat, row, until })
+//   hall.run({ next, over, heat })
 //     next() -> { lv, all: [{ key, gear, bot: a version's number, or a name such as 'hard' or 'old', told: gear it's told it has instead }] }, or null if there are no more
 //     over(fight, winner's side or -1, g): it's finished     heat: 1 as in training, .5 as in the page     step(g): after each decision     heard({ f, n, s, it }): of every button used
-//     broken({ fight, t, error }): something in the game went wrong. That fight ends there and counts for nobody, all others go on
+//     chose(j, f): somebody has decided     broken({ fight, t, error }): something in the game went wrong. That fight ends there and counts for nobody, all others go on
 //   With eyes.team 2, a fight can have two or four fighters. The game only knows two so far: what makes a fight of four and plays it on is make and step below, see duos.js
-//     row: writes down what learning needs, see worker.js. Without it nothing is kept
 const fs = require('fs'), path = require('path'), world = require('./world.js');
 const WANT = `newGame, step, tryCast, useItem, form, dist, angle, turn, clamp, inArena, ORDER, FIGHTS, TRAINED, RUNES, SHARDS, ITEMS, GEAR, EYES, observe, busy, act, needsAim, aimAllowed, aimPoint, trainedBrain, known, extras, partsOf, machine, DID,
   WALKS, SPOTS, AIMS, HAND, PRESS, SHEET, SITE, LIVE, STATES, ABOUT, MINE, THEIRS, KEY, HELD, LAND, SETUP, SIDE, WIDE, DEEP, HEADS, SMALL, SAYS`;
@@ -19,16 +19,19 @@ const MORE = `const DID = []; {
   useItem.plain = use;
 }`;
 const SIGHT = () => `\nconst { glance, witness } = (() => {\n${fs.readFileSync(path.join(__dirname, 'sight.js'), 'utf8')}\nreturn { glance, witness };\n})();\n`;
-// slow: everything as in the page, only for comparisons
+// slow: without what makes it faster, only for comparisons, and when alike.js doesn't fit the page any more
 function open(file, eyes, { slow = false, ...more } = {}) {
   const get = faster => world(file, { eyes, quiet: true, fast: true, faster, ...more, want: WANT + (faster ? ', glance, witness' : '') + (more.want ? ', ' + more.want : ''), more: MORE + (faster ? SIGHT() : '') + (more.more || '') });
-  let w = get(!slow);
-  if (!slow && !w.faster) w = get(false);                  // the game has changed, and world.js has said so
-  Object.assign(w.extras, { no: 0, bot: 0, eye: null, told: null, wakes: false, saw: null, will: null, sight: null });      // what's written on a fighter below, see fast.js
+  let w = null;
+  if (!slow) try { w = get(true); } catch (e) { console.error(`The page and alike.js don't go together any more, so the game runs slower now. ${e}`); }
+  if (!w || !w.faster) w = get(false);                     // or the game has changed, and world.js has said so
+  Object.assign(w.extras, { no: 0, bot: 0, eye: null, told: null, wakes: false, saw: null, pick: 0, point: 0, sight: null });      // what's written on a fighter below, see fast.js
   if (w.faster) { const off = differs(w, eyes); if (off) { console.error(`sight.js doesn't see the same as bots.js any more, so everything is seen the slow way: ${off}`); w.glance = null; } }
   return w;
 }
 const called = ({ bot }) => typeof bot === 'number' ? 'trained' : bot, duel = w => ({ lv, all: [p, q] }) => w.newGame(p.key, q.key, called(p), called(q), lv, undefined, undefined, p.gear, q.gear);
+// Which runes, items, places and buttons they see, by their numbers
+const seen = b => [b.ids, b.live.map(o => o.id), b.sites, b.list.slice(0, b.size).map(e => [e.n, e.row, e.place, e.can]), b.places.map(a => a && [a.f.key, a.ids, a.live.map(o => o.id), a.S.rows])].join(' ');
 // Do sight.js and observe() come to the same numbers? A few seconds of fights between everybody, played by chance. check.js looks at far more
 function differs(w, eyes, fights = 18, looks = 20, count = {}) {
   const { FIGHTS, make = duel(w), step } = w, { who } = eyes, any = l => l[Math.floor(Math.random() * l.length)], gear = () => ({ runes: Object.keys(w.RUNES).filter(() => Math.random() < .1), items: Array.from({ length: 4 }, () => any(Object.keys(w.ITEMS))) });
@@ -45,7 +48,7 @@ function differs(w, eyes, fights = 18, looks = 20, count = {}) {
           f.eye.did = brain.did; f.brain = f.eye; w.dice(d); w.witness(g, f, B, 0); f.brain = brain;
           for (let i = 0; i < end; i++) if (a[i] !== b[i]) return `number ${i} of ${f.key} against ${f.foe.key} is ${B[i]} instead of ${A[i]}, after ${count.looks} looks`;
           if (w.dice() !== after) return 'it draws other random numbers';
-          for (let i = 0; i < brain.size; i++) { const p = brain.list[i], q = f.eye.list[i]; if (p.n !== q.n || p.s !== q.s || p.row !== q.row || p.place !== q.place || p.can !== q.can) return `button ${i} of ${f.key}`; }
+          if (seen(brain) !== seen(f.eye) || brain.list.slice(0, brain.size).some((e, i) => e.s !== f.eye.list[i].s)) return `for ${f.key} against ${f.foe.key} it's about other things: ${seen(f.eye)} instead of ${seen(brain)}`;
         }
         for (const f of g.fighters) if (f.hp > 0 && !w.busy(f)) { const ways = w.WALKS + f.brain.size, k = Math.floor(Math.random() * ways), e = f.brain.list[k - w.WALKS]; if (!e || e.can) w.act(w.home ? w.home(g, f) : g, f, k, Math.floor(Math.random() * w.SPOTS)); }
         for (let i = 0; i < 6 && !g.winner; i++) step(g, 1 / 60);
@@ -62,9 +65,71 @@ function layout(w, eyes) {
   return { common, gear, me, other, places, sites, list, row: me + places * other + sites * w.SITE + list * w.PRESS, choices: w.WALKS + list };
 }
 
+// What every fight needs, in tests as in training. Nothing in here decides anything
+function stage(w, eyes, dt = 1 / 60) {
+  const { observe, glance = null, witness, busy, act, needsAim, aimAllowed, step, home = g => g, DID, WALKS, AIMS } = w, { who } = eyes, { row: ROW } = layout(w, eyes), make = w.make || duel(w);
+  function fight(next) {
+    const o = next();
+    if (!o) return null;
+    const g = make(o);
+    g.fight = o;
+    g.fighters.forEach((f, i) => {
+      const { bot, told } = o.all[i];
+      f.no = who.indexOf(f.key); f.bot = typeof bot === 'number' ? bot : -1; f.told = told || null;
+      if (f.bot >= 0) f.brain.next = Infinity; else f.eye = w.trainedBrain();        // the network's turn comes between the steps, the others think by themselves
+    });
+    while (g.t < 0) step(g, dt);
+    return g;
+  }
+  // What f sees, from o on in X. A scripted bot has a second brain for that, which sees what the network would see in its place
+  function see(g, f, X, o) {
+    const { brain } = f, b = f.eye || brain;
+    f.brain = b;
+    if (f.told) {                                          // it's told that it has other gear than it really has. That gear does nothing, so it all looks ready
+      const { live, ids } = w.known(w.newGame(f.key, f.key, null, null, f.c.level, undefined, undefined, f.told).fighters[0]);
+      if (glance) Object.assign(b, { told: true, live: live.map(({ it }) => it.$), ids }); else { observe(g, f, X, o); Object.assign(b, { live, ids, turns: null }); }
+      f.told = null;
+    }
+    if (glance) witness(g, f, X, o); else observe(g, f, X, o);
+    f.wakes = f.hp > 0 && !busy(f);
+    f.brain = brain;
+    let all = 0;
+    for (let i = 0; i < ROW; i++) all += X[o + i];
+    if (!Number.isFinite(all)) throw Error(`${f.key} sees something that isn't a number, at ${[...X.subarray(o, o + ROW)].findIndex(v => !Number.isFinite(v))}`);
+  }
+  // Everybody who's awake does what's written on them: pick, and point if it has to be aimed. Who's first is up to chance, as in the game
+  function press(g) {
+    const { fighters } = g, turn = Math.floor(Math.random() * fighters.length);
+    for (let i = 0; i < fighters.length; i++) { const f = fighters[(i + turn) % fighters.length]; if (f.bot < 0 || !f.wakes) continue; f.brain.next = Infinity; act(home(g, f), f, f.pick, f.point); }
+  }
+  // The aim of the network's that comes closest to where a scripted bot has pointed a skill
+  function nearestAim(f, s, x, y) {
+    const spot = s.aim === 'spot', land = p => { const a = w.angle(f, p), d = w.clamp(w.dist(f, p), s.least || 0, s.range || 0); return { x: f.x + Math.cos(a) * d, y: f.y + Math.sin(a) * d }; }, to = land({ x, y }), a = w.angle(f, { x, y });
+    let best = 0, top = Infinity;
+    for (let n = 0; n < AIMS; n++) if (aimAllowed(s, n)) { const p = w.aimPoint(f, s, n, f.brain.near), off = spot ? w.dist(land(p), to) : w.turn(w.angle(f, p), a) * 1000 + w.dist(p, { x, y }) / 100; if (off < top) { top = off; best = n; } }
+    return best;
+  }
+  // What a scripted bot has done since DID had that many entries, in the network's words: [which choice, where to aim, 1 if it needs an aim and 2 if that can be anywhere], or null if it couldn't do a thing
+  function deed(f, from) {
+    const d = DID.find((o, n) => n >= from && o.f === f), { list, size, near, u } = f.eye, o = f.order;
+    if (!d && !f.wakes) return null;
+    const n = list.findIndex((e, i) => i < size && e.n === (d ? d.n : 0));
+    if (d) {
+      if (n < 0) return null;
+      if (!needsAim(list[n])) return [WALKS + n, 0, 0];
+      const { brain } = f; f.brain = f.eye; const aim = nearestAim(f, d.s, d.x, d.y); f.brain = brain;
+      return [WALKS + n, aim, d.s.free ? 2 : 1];
+    }
+    if (o.type === 'attack') return [WALKS + n, 0, 0];
+    const walks = o.type === 'move' || o.type === 'cast', a = w.angle(f.saw, o.type === 'move' ? o : near.spot) - u;
+    return [walks ? ((Math.round(a / (Math.PI / 8)) % 16) + 16) % 16 : WALKS - 1, 0, 0];
+  }
+  return { fight, see, press, deed };
+}
+
 function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
-  const { observe, glance = null, witness, busy, act, needsAim, aimAllowed, step, home = g => g, DID, WALKS, AIMS, HAND, PRESS, SHEET, SITE, STATES, MINE, THEIRS, KEY, HELD, LAND, SETUP, SIDE, WIDE, DEEP, HEADS, SMALL, SAYS } = w, L = layout(w, eyes), { places } = L;
-  const per = 2 * eyes.team, many = per * side, who = eyes.who, CH = who.length, { traits, marks } = eyes, ROW = L.row, steps = Math.round(.1 / dt);
+  const { glance = null, needsAim, aimAllowed, step, DID, WALKS, AIMS, HAND, PRESS, SHEET, SITE, STATES, MINE, THEIRS, KEY, HELD, LAND, SETUP, SIDE, WIDE, DEEP, HEADS, SMALL, SAYS } = w, L = layout(w, eyes), { places } = L;
+  const per = 2 * eyes.team, many = per * side, who = eyes.who, CH = who.length, { traits, marks } = eyes, ROW = L.row, steps = Math.round(.1 / dt), { fight, see, press } = stage(w, eyes, dt);
 
   // ---- the network, for a list of fighters at once: layer by layer, and 64 inputs of a layer at a time, so that weights only have to come from slow memory once ----
   let size = 0;
@@ -156,66 +221,32 @@ function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
     return y;
   }
 
-  // Picks one of the first n scores that are allowed, by chance. LP: the logarithm of how likely that was.
+  // How likely each of the first n scores is, compared to the others. Those that aren't allowed: not at all. Returns what they come to together
   const chance = new Float64Array(128);
-  let LP = 0;
-  function pick(from, n, ok, heat) {
-    let max = -Infinity, all = 0, last = 0;
-    for (let i = 0; i < n; i++) if (ok(i)) { last = i; if (F[from + i] > max) max = F[from + i]; }
+  function odds(from, n, ok, heat) {
+    let max = -Infinity, all = 0;
+    for (let i = 0; i < n; i++) if (ok(i) && F[from + i] > max) max = F[from + i];
     for (let i = 0; i < n; i++) all += chance[i] = ok(i) ? Math.exp((F[from + i] - max) / heat) : 0;
-    let r = Math.random() * all, i = 0;
-    while (i < last && (r -= chance[i]) > 0) i++;
+    return all;
+  }
+  function pick(from, n, ok, heat) {
+    let r = Math.random() * odds(from, n, ok, heat), i = 0;
+    while (i < n - 1 && (r -= chance[i]) > 0) i++;
     while (!chance[i]) i--;
-    LP += Math.log(chance[i] / all);
     return i;
+  }
+  const can = list => k => k < WALKS || list[k - WALKS].can;
+  // After network(): the logarithm of how likely it was that fighter j does what's written on them. That's how learn.py --check compares its own network with this one
+  function likely(j, f, v) {
+    const { list, size } = f.brain, n = f.pick - WALKS, e = list[n], log = (from, n, ok, i) => { const all = odds(from, n, ok, 1); return Math.log(chance[i] / all); }, first = log(at.y + j * L.choices, WALKS + size, can(list), f.pick);
+    return n >= 0 && needsAim(e) ? first + log(aims(j, n, e, v), AIMS, i => aimAllowed(e.s, i), f.point) : first;
   }
 
   // ---- the fights ----
-  // The aim of the network's that comes closest to where a scripted bot has pointed a skill
-  function nearestAim(f, s, x, y) {
-    const spot = s.aim === 'spot', land = p => { const a = w.angle(f, p), d = w.clamp(w.dist(f, p), s.least || 0, s.range || 0); return { x: f.x + Math.cos(a) * d, y: f.y + Math.sin(a) * d }; }, to = land({ x, y }), a = w.angle(f, { x, y });
-    let best = 0, top = Infinity;
-    for (let n = 0; n < AIMS; n++) if (aimAllowed(s, n)) { const p = w.aimPoint(f, s, n, f.brain.near), off = spot ? w.dist(land(p), to) : w.turn(w.angle(f, p), a) * 1000 + w.dist(p, { x, y }) / 100; if (off < top) { top = off; best = n; } }
-    return best;
-  }
-  const make = w.make || duel(w);
-  function fight(next) {
-    const o = next();
-    if (!o) return null;
-    const g = make(o);
-    g.fight = o;
-    g.fighters.forEach((f, i) => {
-      const { bot, told } = o.all[i];
-      f.no = who.indexOf(f.key); f.bot = typeof bot === 'number' ? bot : -1; f.told = told || null;
-      if (f.bot >= 0) f.brain.next = Infinity; else f.eye = w.trainedBrain();        // the network's turn comes between the steps, the others think by themselves
-    });
-    while (g.t < 0) step(g, dt);
-    return g;
-  }
   const games = Array(side).fill(null), fighters = Array(many).fill(null), groups = Array.from({ length: versions }, () => []);
-  // Scripted bots have a second brain that sees what the network would see in their place
-  function inside(f, run) { const { brain } = f; if (f.eye) f.brain = f.eye; run(); f.brain = brain; }
-  function see(g, f, X, o) {
-    const { brain } = f, b = f.eye || brain;
-    f.brain = b;
-    if (f.told) {                                          // it's told that it has other gear than it really has. That gear does nothing, so it all looks ready
-      const { live, ids } = w.known(w.newGame(f.key, f.key, null, null, f.c.level, undefined, undefined, f.told).fighters[0]);
-      if (glance) Object.assign(b, { told: true, live, ids }); else { observe(g, f, X, o); Object.assign(b, { live, ids, turns: null }); }
-      f.told = null;
-    }
-    if (glance) witness(g, f, X, o); else observe(g, f, X, o);
-    f.brain = brain;
-    let all = 0;
-    for (let i = 0; i < ROW; i++) all += X[o + i];
-    if (!Number.isFinite(all)) throw Error(`${f.key} sees something that isn't a number, at ${[...X.subarray(o, o + ROW)].findIndex(v => !Number.isFinite(v))}`);
-  }
-  const left = f => Math.max(0, f.hp) / f.max, share = (g, i) => { let n = 0, all = 0; for (const f of g.fighters) if (f.side === i) { n++; all += left(f); } return all / n; };      // of someone's health, and of a side's
-
-  function run({ next, over = () => {}, heat = 1, row = null, limit = 60, ticks = Infinity, step: after, heard, broken = o => console.error('A fight broke off:', JSON.stringify(o)) }) {
-    const to = row ? row.X : X, start = row ? row.at : j => j * ROW;
-    const before = Array(side).fill(null);                 // everybody's health at the last decision, for the reward
+  function run({ next, over = () => {}, heat = 1, limit = 60, ticks = Infinity, step: after, chose, heard, broken = o => console.error('A fight broke off:', JSON.stringify(o)) }) {
     // does something for every fight that's going on
-    const each = go => { for (let n = 0; n < side; n++) if (games[n] && !games[n].over) try { go(games[n], n); } catch (e) { broken({ fight: games[n].fight, t: games[n].t, error: String(e.stack).split('\n').slice(0, 3).join(' ') }); games[n].over = games[n].broken = true; } };
+    const each = go => { for (let n = 0; n < side; n++) if (games[n] && !games[n].over) try { go(games[n], n); } catch (e) { broken({ fight: games[n].fight, t: games[n].t, error: String(e.stack).split('\n').slice(0, 3).join(' ') }); games[n].over = true; } };
     for (let t = 0; t < ticks; t++) {
       let live = 0;
       for (let n = 0; n < side; n++) {
@@ -224,69 +255,31 @@ function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
       }
       if (!live) return;
       for (const l of groups) l.length = 0;
-      if (row) row.tick(t);
       each((g, n) => {
-        let looked = !glance;
-        for (let i = 0, j = per * n; i < g.fighters.length; i++, j++) {
-          const f = g.fighters[i];
-          if (!row && f.bot < 0) continue;
-          if (t || !row || !row.carry(j)) { if (!looked) { glance(g); looked = true; } see(g, f, to, start(j)); }
-          const { brain } = f; if (f.eye) f.brain = f.eye; f.wakes = f.hp > 0 && !busy(f); f.brain = brain;
-          if (f.bot >= 0 && f.wakes) groups[f.bot].push(j);
-        }
+        if (glance) glance(g);
+        g.fighters.forEach((f, i) => { if (f.bot < 0) return; const j = per * n + i; see(g, f, X, j * ROW); if (f.wakes) groups[f.bot].push(j); });
       });
-      if (row && row.last(t)) return;                      // only wanted to know what they see now
       DID.length = 0;
-      groups.forEach((list, v) => {
-        if (!list.length) return;
-        network(v, list, fighters, to, start);
-        for (const j of list) {
-          const f = fighters[j], { list, size } = f.brain, can = k => k < WALKS || list[k - WALKS].can;
-          LP = 0;
-          const k = pick(at.y + j * L.choices, WALKS + size, can, heat), e = list[k - WALKS], aimed = !!e && needsAim(e), aim = aimed ? pick(aims(j, k - WALKS, e, v), AIMS, i => aimAllowed(e.s, i), heat) : 0;
-          f.brain.next = Infinity; f.will = [k, aim, aimed ? e.s.free ? 2 : 1 : 0, LP];
+      groups.forEach((group, v) => {
+        if (!group.length) return;
+        network(v, group, fighters, X, j => j * ROW);
+        for (const j of group) {
+          const f = fighters[j], { list, size } = f.brain, k = f.pick = pick(at.y + j * L.choices, WALKS + size, can(list), heat), e = list[k - WALKS];
+          f.point = k >= WALKS && needsAim(e) ? pick(aims(j, k - WALKS, e, v), AIMS, i => aimAllowed(e.s, i), heat) : 0;
+          if (chose) chose(j, f);
         }
       });
-      each((g, n) => {
-        before[n] = [[share(g, 0), share(g, 1)], row ? g.fighters.map(left) : null];      // before anybody presses: a skill without a cast time hits and heals at that very moment
-        for (let i = 0, turn = Math.floor(Math.random() * g.fighters.length); i < g.fighters.length; i++) {        // who presses first is up to chance, as in the game
-          const m = (i + turn) % g.fighters.length, f = g.fighters[m];
-          if (f.bot < 0 || !f.wakes) continue;
-          const [k, aim, aimed, lp] = f.will;
-          if (row) row.chose(per * n + m, f, k, aim, aimed, lp);
-          act(home(g, f), f, k, aim);
-        }
-      });
-      const from = DID.length;                             // what the network has pressed itself comes before that
-      each((g, n) => {
-        const [was, mine] = before[n];
-        if (row) for (const f of g.fighters) if (f.bot < 0) f.saw = { x: f.x, y: f.y };
+      each(press);
+      each(g => {
         for (let i = 0; i < steps && !g.winner; i++) step(g, dt);
         if (after) after(g);
-        const done = !!g.winner || g.t > limit, more = [share(g, 0) - was[0], share(g, 1) - was[1]];
-        // A win counts 1, health half its share: half of that my own and half my side's, against the other side's. With one on each side that's the same
-        if (row) g.fighters.forEach((f, i) => row.got(per * n + i, ((left(f) - mine[i] + more[f.side]) / 2 - more[1 - f.side]) / 2 + (g.winner ? g.winner.side === f.side ? 1 : -1 : done ? -.5 : 0), done));
-        if (done) { over(g.fight, g.winner ? g.winner.side : -1, g); g.over = true; }
+        if (g.winner || g.t > limit) { over(g.fight, g.winner ? g.winner.side : -1, g); g.over = true; }
       });
-      if (row) for (let n = 0; n < side; n++) if (games[n] && games[n].broken) for (let j = per * n; j < per * (n + 1); j++) row.lost(j);
       if (heard) DID.forEach(heard);
-      if (row) for (let j = 0; j < many; j++) {            // what the scripted ones have done meanwhile, in the network's words
-        const f = fighters[j];
-        if (!f || f.bot >= 0 || f.hp <= 0 || games[j / per | 0].broken) continue;
-        const d = DID.find((o, n) => n >= from && o.f === f), { list, size, near, u } = f.eye, o = f.order;
-        if (!d && !f.wakes) continue;
-        const n = list.findIndex((e, i) => i < size && e.n === (d ? d.n : 0));
-        if (d) { if (n >= 0) inside(f, () => row.chose(j, f, WALKS + n, needsAim(list[n]) ? nearestAim(f, d.s, d.x, d.y) : 0, needsAim(list[n]) ? d.s.free ? 2 : 1 : 0, 0)); }
-        else if (o.type === 'attack') row.chose(j, f, WALKS + n, 0, 0, 0);
-        else {
-          const walks = o.type === 'move' || o.type === 'cast', a = w.angle(f.saw, o.type === 'move' ? o : near.spot) - u;
-          row.chose(j, f, walks ? ((Math.round(a / (Math.PI / 8)) % 16) + 16) % 16 : WALKS - 1, 0, 0, 0);
-        }
-      }
       for (let n = 0; n < side; n++) if (games[n] && games[n].over) games[n] = null;
     }
   }
   const load = (v, floats) => { if (floats.length !== size) throw Error(`these weights are for another list of champions, runes and items: ${floats.length} numbers instead of ${size}`); F.set(floats, at.weights + v * size); for (const f of fighters) if (f && f.bot === v && f.brain.others) for (const o of [f.brain, ...f.brain.others]) o.turns = null; };
-  return { L, ROW, size, side, per, many, games, fighters, network, aims, run, at, F, load, see };
+  return { L, ROW, size, many, X, network, aims, likely, run, at, F, load };
 }
-module.exports = Object.assign(play, { open, layout, differs });
+module.exports = Object.assign(play, { open, layout, differs, stage });

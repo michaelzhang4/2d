@@ -40,20 +40,24 @@ class Moment {
   }
 }
 // What a sheet says about its owner and doesn't change
-function digest(c) { const X = new Float32Array(SHEET); figures(c, X); return c.seen = { X, rank: c.skills.map(s => s.rank / 5), cd: c.skills.map(s => Math.min(s.cd, 40) / 20) }; }
+function digest(c) { const X = new Float32Array(SHEET); figures(c, X); return c.seen = { X, rank: c.$.map(s => s.rank / 5), cd: c.$.map(s => Math.min(s.cd, 40) / 20) }; }
+// What a skill is like: whom it's for, how far it reaches, and whether it can be aimed: 1, or 3 if it has to be, 7 if that can be anywhere
+function judge(t) { const { s } = t; t.whom = whom(s); t.far = span(s); t.how = s.aim === 'self' || s.aim === 'target' ? 1 : s.free ? 7 : 3; }
 class Sight {
   constructor(f) {
     const { live, ids, items } = knownFast(f);
-    this.live = live; this.ids = ids; this.items = items; this.names = rowsOf[f.key]; this.own = EYES.own[f.key]; this.body = feelers[f.key].body; this.seen = [new Moment(), new Moment(), new Moment(), new Moment()]; this.now = null;
-    this.c = null; this.s = [null, null, null, null]; this.far = new Float64Array(4); this.cost = new Float64Array(4); this.cast = new Float64Array(4); this.row = [0, 0, 0, 0];      // of their skills as they are now
+    this.live = live.map(o => { o.it.$.id = o.id; return o.it.$; }); this.ids = ids; this.items = items; this.names = rowsOf[f.key]; this.own = EYES.own[f.key]; this.body = feelers[f.key].body; this.seen = [new Moment(), new Moment(), new Moment(), new Moment()]; this.now = null;
+    this.c = null; this.s = [null, null, null, null]; this.row = [0, 0, 0, 0, 0];      // the traits of their skills as they are now, and which rows of the table their buttons are
     this.bites = new Float64Array(HAND); this.at = -1; this.on = null;                 // what their buttons would take off whom, and when that was worked out
   }
 }
 
 const states = (live, G) => {                              // what gear is up to
   for (let n = 0, o = 0; n < live.length; n++, o += STATES) {
-    const { it } = live[n], { cd, on, stacks } = it;
-    G[o] = cd ? Math.min(1, .1 + cd / (it.rest || cd)) : 0; G[o + 1] = on ? Math.min(1, .1 + on / (it.keep || it.time || on)) : 0; G[o + 2] = stacks && it.most ? Math.min(1, stacks / it.most) : 0; G[o + 3] = it.up ? 1 : 0;
+    const s = live[n], { cd, on, stacks, fixed, it } = s;
+    G[o] = cd ? Math.min(1, .1 + cd / ((fixed ? s.rest : it.rest) || cd)) : 0; G[o + 1] = on ? Math.min(1, .1 + on / ((fixed ? s.keep || s.time : it.keep || it.time) || on)) : 0;
+    const most = stacks ? fixed ? s.most : it.most : 0;
+    G[o + 2] = most ? Math.min(1, stacks / most) : 0; G[o + 3] = s.up ? 1 : 0;
   }
 };
 // look(), but for everybody at once. cast: the one that can be seen     hides: there's another one, and only its owner knows
@@ -70,12 +74,13 @@ function show(g, f, A, S, cast, hides) {
   feelAll(f, F, ABOUT);
   // the attack, then Q W E R
   P[0] = f.atkCd <= 0 && !cast && !fx.unarmed && !helpless(f) ? 1 : 0; P[1] = Math.min(f.atkCd, 14) / 14; P[2] = Math.min(f.atkCd, 1.5) / 1.5; P[7] = S.reach / 1000; P[8] = 1; P[9] = Math.min(1 / quick, 40) / 20; P[11] = c.windup / quick; P[13] = w ? 1 : 0;
-  S.rows[0] = A.names[0].get(c.ranged ? 'ranged' : 'melee') ?? 0;
+  if (c !== A.c) A.row[0] = A.names[0].get(c.ranged ? 'ranged' : 'melee') ?? 0;
+  S.rows[0] = A.row[0];
   for (let i = 0, o = PRESS; i < 4; i++, o += PRESS) {
-    const usual = c.skills[i], s = form(f, i), cd = hides && f.cast.i === i ? 0 : f.cd[i];
-    if (s !== A.s[i] || c !== A.c) { A.s[i] = s; A.far[i] = span(s); A.cost[i] = s.cost || 0; A.cast[i] = s.cast; A.row[i] = A.names[i + 1].get(s.name) ?? A.names[i + 1].get(usual.name) ?? 0; }
-    far[i + 1] = A.far[i]; S.rows[i + 1] = A.row[i];
-    P[o] = freed(f, i, s, cd, cast) ? 1 : 0; P[o + 1] = Math.min(cd, 14) / 14; P[o + 2] = Math.min(cd, 1.5) / 1.5; P[o + 7] = A.far[i] / 1000; P[o + 8] = K.rank[i]; P[o + 9] = K.cd[i]; P[o + 10] = Math.min(A.cost[i] / (f.mp + 1), 1.5); P[o + 11] = A.cast[i]; P[o + 12] = s !== usual ? 1 : 0; P[o + 13] = cast && cast.i === i ? 1 : 0;
+    const usual = c.$[i], s = formed(f, i), cd = hides && f.cast.i === i ? 0 : f.cd[i];
+    if (s !== A.s[i]) { A.s[i] = s; if (s.whom === null) judge(s); A.row[i + 1] = A.names[i + 1].get(s.name) ?? A.names[i + 1].get(usual.name) ?? 0; }
+    far[i + 1] = s.far; S.rows[i + 1] = A.row[i + 1];
+    P[o] = freed(f, i, s, cd, cast) ? 1 : 0; P[o + 1] = Math.min(cd, 14) / 14; P[o + 2] = Math.min(cd, 1.5) / 1.5; P[o + 7] = s.far / 1000; P[o + 8] = K.rank[i]; P[o + 9] = K.cd[i]; P[o + 10] = Math.min((s.cost || 0) / (f.mp + 1), 1.5); P[o + 11] = s.cast; P[o + 12] = s !== usual ? 1 : 0; P[o + 13] = cast && cast.i === i ? 1 : 0;
   }
   A.c = c;
   const { spots, sides } = A.own;
@@ -112,7 +117,7 @@ function bites(g, f, foe) {
   B[0] = c.ad * (1 + c.crit * (c.crits - 1)) * plain;
   for (let i = 0; i < 4; i++) {
     const s = A.s[i];
-    B[i + 1] = c.skills[i].rank ? (s.power ? s.power(f, foe) : s.dmg || 0) * (s.type === 'magic' ? spell : s.type === 'true' ? 1 : s.crit > 1 ? through(foe, f, s) : plain) : 0;
+    B[i + 1] = c.$[i].rank ? (s.power ? s.power.call(s.s, f, foe) : s.dmg || 0) * (s.type === 'magic' ? spell : s.type === 'true' ? 1 : s.crit > 1 ? through(foe, f, s) : plain) : 0;
   }
   A.at = g.beat; A.on = foe;
   return B;
@@ -262,14 +267,14 @@ function witness(g, me, X, at) {
 
   // ---- what I can press, and at whom ----
   b.size = 0;
-  offer(R, b, 0, null, M.rows[0], true, dazed, M.press, 0, M.far[0]);
-  for (let i = 1; i < HAND; i++) offer(R, b, i, A.s[i - 1], M.rows[i], M.press[i * PRESS] === 1, dazed, M.press, i * PRESS, M.far[i]);
+  offer(R, b, 0, null, FOES, null, 1, M.rows[0], true, dazed, M.press, 0, M.far[0]);
+  for (let i = 1; i < HAND; i++) { const t = A.s[i - 1]; offer(R, b, i, t.s, t.whom, t.aim === 'target' ? t.range : null, t.how, M.rows[i], M.press[i * PRESS] === 1, dazed, M.press, i * PRESS, M.far[i]); }
   for (let n = 0; n < me.items.length; n++) {
     const it = me.items[n], row = b.items[n];
     if (row < 0) continue;
     const can = usable(me, it), far = span(it), { cd } = it;
     ITEM[1] = Math.min(cd, 14) / 14; ITEM[2] = Math.min(cd, 1.5) / 1.5; ITEM[7] = far / 1000; ITEM[8] = 1; ITEM[9] = Math.min(it.rest || 0, 40) / 20; ITEM[11] = it.hold || 0;
-    offer(R, b, HAND + n, it, row, can, dazed, ITEM, 0, far);
+    offer(R, b, HAND + n, it, whom(it), it.aim === 'target' ? it.range : null, 1, row, can, dazed, ITEM, 0, far);
   }
   if (b.size < b.filled) R.fill(0, HANDS + b.size * PRESS, HANDS + b.filled * PRESS);
   b.filled = b.size;
@@ -290,19 +295,19 @@ function lands(R, b, me, own, friend, key, scenery, near, P, cu, su) {
     b.sites.push(row);
   }
 }
-function add(R, b, n, s, row, place, a, can, P, i, far, d, share) {
+function add(R, b, n, s, how, row, place, a, can, P, i, far, d, share) {
   if (b.size === EYES.list) return;
-  const e = b.list[b.size] || (b.list[b.size] = { n: 0, s: null, row: 0, place: 0, can: false });
-  e.n = n; e.s = s; e.row = row; e.place = place; e.can = can;
+  const e = b.list[b.size] || (b.list[b.size] = { n: 0, s: null, how: 0, row: 0, place: 0, can: false });
+  e.n = n; e.s = s; e.how = how; e.row = row; e.place = place; e.can = can;
   press(R, HANDS + b.size++ * PRESS, P, i, far, n ? can : P[0], d, share, !a, !!a && a.friend);
 }
-function offer(R, b, n, s, row, can, dazed, P, i, far) {   // can: could it be pressed at all? The rest depends on whom it's for
-  const kinds = n ? whom(s) : FOES, { places, near } = b, aimed = n > 0 && s.aim === 'target';
+function offer(R, b, n, s, kinds, range, how, row, can, dazed, P, i, far) {      // can: could it be pressed at all? The rest depends on whom it's for. range: how far it can go, if it has to be pressed at somebody
+  const { places, near } = b;
   for (let p = 0; p < places.length; p++) {
     const a = places[p];
     if (!a || !kinds.includes(a.friend ? 'friend' : 'enemy')) continue;
     const { S, W: w, d } = a, open = n === 0 || n > 4 || a.friend || w.open[n - 1];
-    add(R, b, n, s, row, p, a, can && open && !(S.gone && (!n || aimed)) && !(aimed && d > s.range) && !dazed, P, i, far, d, n < HAND && !a.friend ? w.takes[n] / (S.hp + 1) : 0);
+    add(R, b, n, s, how, row, p, a, can && open && !(S.gone && (!n || range !== null)) && !(range !== null && d > range) && !dazed, P, i, far, d, n < HAND && !a.friend ? w.takes[n] / (S.hp + 1) : 0);
   }
-  if (kinds.includes('self')) add(R, b, n, s, row, -1, null, can && (n > 4 || near.W.open[n - 1]) && !dazed, P, i, far, near.d, n < HAND ? near.W.takes[n] / (near.S.hp + 1) : 0);
+  if (kinds.includes('self')) add(R, b, n, s, how, row, -1, null, can && (n > 4 || near.W.open[n - 1]) && !dazed, P, i, far, near.d, n < HAND ? near.W.takes[n] / (near.S.hp + 1) : 0);
 }

@@ -1,13 +1,13 @@
 # The network in PyTorch: the same sums as in bots.js, a judge that's only needed for training, and grow(), which moves what's been learned into a bigger one.
-import math, torch, torch.nn as nn, torch.nn.functional as F
+import math, types, torch, torch.nn as nn, torch.nn.functional as F
 NONE, WORN = 65535, 15                                      # in lists of names: nothing there. The most runes and items that somebody can have
 
 def lin(ins, outs, size=1., bias=True):
     l = nn.Linear(ins, outs, bias=bias); nn.init.normal_(l.weight, 0, size / math.sqrt(ins)); bias and nn.init.zeros_(l.bias); return l
 def spread(values, first, width, size):                    # puts each row's numbers into places of their own among many zeros: first is where, counted in groups of width
-    z = values.new_zeros(values.shape[0], (size + 1) * width); return z.scatter_add_(1, (first.clamp(max=size)[:, :, None] * width + torch.arange(width, device=first.device)).flatten(1), values)[:, :size * width]
+    z = values.new_zeros(values.shape[0], (size + 1) * width); return z.scatter_add(1, (first.clamp(max=size)[:, :, None] * width + torch.arange(width, device=first.device)).flatten(1), values)[:, :size * width]
 def several(first, size):                                  # 1 for everything that's in the list
-    z = torch.zeros(len(first), size + 1, device=first.device); return z.scatter_add_(1, first.clamp(max=size), torch.ones_like(first, dtype=torch.float32))[:, :size]
+    z = first.new_zeros((len(first), size + 1), dtype=torch.float32); return z.scatter_add(1, first.clamp(max=size), torch.ones_like(first, dtype=torch.float32))[:, :size]
 def rows(table, which):                                    # these rows of a table, zeros for NONE. Learning through table[which] takes the card 30 times as long when many want the same row
     return F.embedding(which.clamp(max=len(table)), F.pad(table, (0, 0, 0, 1)))
 
@@ -19,6 +19,10 @@ class Size:                                                # how big everything 
         s.me = [s.common + s.MINE, s.traits, s.up, s.SHEET]; s.other = [s.common + s.THEIRS, s.traits + s.marks, s.marks, s.up, s.SHEET, s.HAND * s.PRESS]
         s.ids = 2 + WORN + s.places * (1 + WORN + s.HAND) + s.sites + 4 * s.list
 
+def after(z):                                              # what stands where in a row from a worker, behind the numbers and names, counted in fours of bytes. See worker.js
+    n = z.row + (z.ids + 1) // 2; return types.SimpleNamespace(gain=n, bytes=n + 1, who=n + 2, logp=n + 3, likely=n + 4, width=n + 5)
+def names(z, rows):                                        # the names in rows from a worker, and what each button needs. `can` is just 1 or 0 from here on
+    ids = rows[:, z.row:z.row + (z.ids + 1) // 2].view(torch.int16)[:, :z.ids].long() & NONE; can = ids[:, -4 * z.list + 3::4]; how = can * (can < 8); can.copy_(how & 1); return ids, how
 class Rows:                                                # what a list of decisions looks like, taken apart. x: numbers from observe(), ids: names, see worker.js
     def __init__(s, z, x, ids):
         n = len(x); s.x, s.ids = x, ids; me, others, sites, mine = x.split([sum(z.me), z.places * sum(z.other), z.sites * z.SITE, z.list * z.PRESS], 1); who, others_, s.land, list_ = ids.split([2 + WORN, z.places * (1 + WORN + z.HAND), z.sites, 4 * z.list], 1)
@@ -31,9 +35,13 @@ class Table(nn.Module):                                    # a row for every nam
         super().__init__(); s.register_buffer('about', about, persistent=False); s.first = lin(about.shape[1], 64); s.last = lin(64, outs, size); s.own = nn.Parameter(torch.zeros(len(about), outs))
     def forward(s): return s.last(F.relu(s.first(s.about))) + s.own
 
+class Ready(nn.Module):                                    # such a table when it's finished, for a network that only decides
+    def __init__(s, many, outs): super().__init__(); s.table = nn.Parameter(torch.zeros(many, outs))
+    def forward(s): return s.table
+
 class Eye(nn.Module):                                      # from what a fighter sees to one layer of numbers. The bot has one and the judge another
-    def __init__(s, z, about, wide, deep):                 # about: {'gear', 'button'}: the descriptions, a row each
-        super().__init__(); s.z = z; s.gear, s.button, s.who = Table(about['gear'], z.SETUP + z.STATES * z.HELD, .3), Table(about['button'], z.KEY, 1.), nn.Parameter(torch.zeros(z.CH, z.SETUP))
+    def __init__(s, z, about, wide, deep):                 # about: {'gear', 'button'}: the descriptions, a row each. None: it only decides
+        super().__init__(); s.z = z; outs = z.SETUP + z.STATES * z.HELD; s.gear, s.button = (Table(about['gear'], outs, .3), Table(about['button'], z.KEY, 1.)) if about else (Ready(z.G, outs), Ready(z.B, z.KEY)); s.who = nn.Parameter(torch.zeros(z.CH, z.SETUP))
         s.press, s.sheet, s.held = lin(z.PRESS, z.KEY), lin(z.SHEET, z.SETUP), nn.Parameter(torch.zeros(z.HELD)); s.land, s.site = nn.Parameter(torch.zeros(len(z.lands), z.LAND)), lin(z.SITE, z.LAND); s.mood, s.tone = lin(z.SETUP, 2 * wide, .1), lin(z.SETUP, 2 * z.SIDE, .1)
         s.side, s.wide, s.deep = lin(sum(z.other[:1]) + z.KEY + z.HELD, z.SIDE), lin(z.me[0] + z.KEY + z.HELD + z.LAND + (3 if z.team > 1 else 1) * z.SIDE, wide), lin(wide, deep)
         s.mine, s.his, s.on = (nn.Parameter(torch.zeros(z.CH, i, o)) for i, o in ((z.traits, wide), (z.traits + z.marks, z.SIDE), (z.marks, z.SIDE)))
@@ -56,7 +64,7 @@ class Own(nn.Module):                                      # a layer with weight
     def forward(s, x, c): return torch.baddbmm(s.b.index_select(0, c), x, s.w.index_select(0, c))
 
 class Bot(nn.Module):
-    def __init__(s, z, about):
+    def __init__(s, z, about=None):
         super().__init__(); s.z = z; s.eye = Eye(z, about, z.WIDE, z.DEEP); s.heads, s.at, s.aim = lin(z.DEEP, z.HEADS, .03), lin(z.SIDE, 2 * z.KEY, .03), lin(z.KEY, z.AIMS + 3, .03); s.small, s.says = Own(z.CH, z.DEEP, z.SMALL), Own(z.CH, z.SMALL, z.SAYS, 0.)
     def forward(s, r, c):                                  # rows champion after champion of the list c, as many of each. Scores: the ways to walk, then what can be pressed
         z, K = s.z, s.z.KEY; deep, keys, side = s.eye(r); heads = s.heads(deep); own = s.says(F.relu(s.small(deep.reshape(len(c), -1, z.DEEP), c)), c).reshape(-1, z.SAYS)
@@ -72,11 +80,19 @@ class Bot(nn.Module):
         for k in 'site', 'sheet', 'mood', 'tone', 'side', 'wide', 'deep': yield k, *w(getattr(e, k))
         for k in 'heads', 'at', 'aim': yield k, *w(getattr(s, k))
         for i, k in enumerate(z.who): yield 'mine ' + k, e.mine[i], None; yield 'his ' + k, e.his[i], None; yield 'on ' + k, e.on[i], None; yield 'small ' + k, s.small.w[i], s.small.b[i, 0]; yield 'says ' + k, s.says.w[i], s.says.b[i, 0]
-    def floats(s):
+    def flat(s):                                           # all of them in one row
         out = []
         with torch.no_grad():
             for (name, w, b), (want, (ins, outs, bias)) in zip(s.parts(), s.z.parts.items(), strict=True): assert name == want and w.shape == (len(ins), outs) and (b is not None) == bool(bias), (name, want, w.shape, len(ins), outs); out += [w.reshape(-1)] + ([b] if bias else [])
-            return torch.cat(out).cpu().numpy().astype('<f4')
+            return torch.cat(out)
+    def floats(s): return s.flat().cpu().numpy().astype('<f4')
+    def load(s, flat):                                     # the other way round, into a network that only decides
+        at = 0
+        with torch.no_grad():
+            for name, w, b in s.parts():
+                for t in (w, b)[:1 + s.z.parts[name][2]]: t.copy_(flat[at:at + t.numel()].view(t.shape)); at += t.numel()
+                if name == 'held': s.eye.gear.table[:, s.z.SETUP:] = w.reshape(s.z.G, -1)      # of these parts() gives a copy
+        assert at == len(flat)
 
 class Judge(nn.Module):                                    # how good is this for me? It gets what everybody sees, so it knows the truth. Any number of fighters, each through the same eye
     def __init__(s, z, about):

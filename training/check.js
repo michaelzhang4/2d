@@ -3,6 +3,7 @@
 //   node check.js page.html eyes.json                   do the faster copies of the game play the same fights, and does sight.js see the same as observe()? The page's network against the workers', plain JavaScript against WebAssembly,
 //                                                       any number that isn't one, does the order of runes, items, places and fighters matter, does anybody break out of a stun before they can have
 //                                                       noticed it. Then all of that again with made-up fights of four
+//   node check.js copies page.html [champion files]     only the first of these. learn.py asks for it when the game has changed
 //   node check.js grown page.html old-run new-run       does the network that has grown decide exactly as before in fights without anything new? Folders of learn.py
 // Also:  learn.py --check  compares the workers with the trainer
 const fs = require('fs'), path = require('path'), world = require('./world.js'), play = require('./play.js'), W = require('./weights.js'), inputs = require('./inputs.js'), args = process.argv.slice(2), read = f => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -19,8 +20,8 @@ const apart = (p, q) => p.length === q.length ? p.reduce((m, v, i) => Math.max(m
 const looks = (w, g, me) => { const { NET } = w; me.brain = w.trainedBrain(); w.seed(9); for (let i = 0; i < 4; i++) w.observe(g, me, NET.F, NET.at.x); };       // four times, since it sees things late
 
 // Scripted bots and random presses, all champions, levels and set-ups, in the game as it is and in the copies that fast.js has changed
-function copies(page, many = 200) {
-  const want = 'newGame, step, tryCast, useItem, ORDER, FIGHTS, RUNES, SHARDS, ITEMS, W, H', [slow, ...quick] = [{}, { fast: true }, { faster: true }].map(o => world(page, { quiet: true, want, ...o })), S = require('./setups.js')(slow);
+function copies(page, champs = [], many = 200) {
+  const want = 'newGame, step, tryCast, useItem, ORDER, FIGHTS, RUNES, SHARDS, ITEMS, W, H', [slow, ...quick] = [{}, { fast: true }, { faster: true }].map(o => world(page, { quiet: true, want, champs, ...o })), S = require('./setups.js')(slow);
   const fight = (w, n, [a, b, lv, brain, p, q]) => {
     w.seed(n); const g = w.newGame(a, b, brain, brain, lv, undefined, undefined, p, q); let trace = 0;
     for (let i = 1; !g.winner && g.t < 40; i++) {
@@ -30,9 +31,9 @@ function copies(page, many = 200) {
     }
     return [g.t, trace, ...g.fighters.map(f => f.hp)].join();
   };
-  let same = 0;
-  for (let n = 0; n < many; n++) { slow.seed(n + 1); const lv = any(slow.FIGHTS), a = any(slow.ORDER), b = any(slow.ORDER), job = [a, b, lv, n % 2 ? 'hard' : null, S.meet(a, lv), S.meet(b, lv)]; const was = fight(slow, n, job); same += quick.every(w => fight(w, n, job) === was); }
-  say(same === many && quick.at(-1).faster, `the faster copies of the game play ${same} of ${many} fights exactly like the page`);
+  let same = 0, odd = '';
+  for (let n = 0; n < many; n++) { slow.seed(n + 1); const lv = any(slow.FIGHTS), a = any(slow.ORDER), b = any(slow.ORDER), job = [a, b, lv, n % 2 ? 'hard' : null, S.meet(a, lv), S.meet(b, lv)]; const was = fight(slow, n, job); try { same += quick.every(w => fight(w, n, job) === was); } catch (e) { odd ||= `. ${String(e.stack).split('\n').slice(0, 5).join(' ')}`; } }
+  say(same === many && quick.at(-1).faster, `the faster copies of the game play ${same} of ${many} fights exactly like the page${odd}`);
 }
 
 function machinery(page, eyes) {
@@ -44,23 +45,22 @@ function machinery(page, eyes) {
   w.seed(5);
 
   // ---- the page's network, the workers' and the one without WebAssembly ----
-  const hall = play(w, eyes, { side: 6, versions: 2 }), net = w.NET = w.makeNet(eyes), weights = [0, 1].map(() => W.random(eyes)), { L, at } = hall, X = new Float32Array(hall.many * hall.ROW), WA = global.WebAssembly;
+  const hall = play(w, eyes, { side: 6, versions: 2 }), net = w.NET = w.makeNet(eyes), weights = [0, 1].map(() => W.random(eyes)), { L, at } = hall, WA = global.WebAssembly;
   delete global.WebAssembly; const plain = w.makeNet(eyes); global.WebAssembly = WA;
   say(net.weights[1] - net.weights[0] === hall.size && names.length === hall.ROW, `${team}${hall.size} weights and ${hall.ROW} numbers a decision, on every side`);
   weights.forEach((l, v) => hall.load(v, l));
   let n = 0, off = 0, slow = 0, compared = 0, sites = 0, most = 0; const bad = new Set(), big = {};
-  const row = { X, at: j => j * hall.ROW, tick() {}, carry: () => false, last: () => false, got() {}, lost() {},
-    chose(j, f) {
-      const x = X.subarray(j * hall.ROW, (j + 1) * hall.ROW);
-      x.forEach((v, i) => { if (!Number.isFinite(v)) bad.add(names[i]); else if (Math.abs(v) > 3) big[names[i]] = Math.max(big[names[i]] || 0, Math.abs(v)); });
-      if (f.bot < 0 || ++n % 9) return;
-      const b = f.brain, kept = [b, ...b.others].map(o => o.turns), own = [];
-      for (const m of [net, plain]) { m.F.set(weights[f.bot], m.weights[0]); m.F.set(x, m.at.x); w.NET = m; own.push(answers(w, f)); }
-      const theirs = [...hall.F.subarray(at.y + j * L.choices, at.y + j * L.choices + w.WALKS + b.size)]; b.list.slice(0, b.size).forEach((e, i) => { if (w.needsAim(e)) { const p = hall.aims(j, i, e, f.bot); theirs.push(...hall.F.subarray(p, p + w.AIMS)); } });
-      off = Math.max(off, apart(own[0], theirs)); slow = Math.max(slow, apart(own[0], own[1])); most = Math.max(most, ...own[0].map(Math.abs)); compared++; sites += !!b.sites.length; w.NET = net;
-      [b, ...b.others].forEach((o, i) => { o.turns = kept[i]; });
-    } };
-  hall.run({ row, ticks: 150, next: () => { const lv = any(w.FIGHTS), all = [one(lv, any([0, 1, 'hard'])), one(lv, any([0, 1]))]; if (duos && Math.random() < .7) all.push(one(lv, any([0, 1, 'hard'])), one(lv, any([0, 1]))); return { lv, all }; } });
+  const chose = (j, f) => {
+    const x = hall.X.subarray(j * hall.ROW, (j + 1) * hall.ROW);
+    x.forEach((v, i) => { if (!Number.isFinite(v)) bad.add(names[i]); else if (Math.abs(v) > 3) big[names[i]] = Math.max(big[names[i]] || 0, Math.abs(v)); });
+    if (++n % 9) return;
+    const b = f.brain, kept = [b, ...b.others].map(o => o.turns), own = [];
+    for (const m of [net, plain]) { m.F.set(weights[f.bot], m.weights[0]); m.F.set(x, m.at.x); w.NET = m; own.push(answers(w, f)); }
+    const theirs = [...hall.F.subarray(at.y + j * L.choices, at.y + j * L.choices + w.WALKS + b.size)]; b.list.slice(0, b.size).forEach((e, i) => { if (w.needsAim(e)) { const p = hall.aims(j, i, e, f.bot); theirs.push(...hall.F.subarray(p, p + w.AIMS)); } });
+    off = Math.max(off, apart(own[0], theirs)); slow = Math.max(slow, apart(own[0], own[1])); most = Math.max(most, ...own[0].map(Math.abs)); compared++; sites += !!b.sites.length; w.NET = net;
+    [b, ...b.others].forEach((o, i) => { o.turns = kept[i]; });
+  };
+  hall.run({ chose, ticks: 150, next: () => { const lv = any(w.FIGHTS), all = [one(lv, any([0, 1, 'hard'])), one(lv, any([0, 1]))]; if (duos && Math.random() < .7) all.push(one(lv, any([0, 1, 'hard'])), one(lv, any([0, 1]))); return { lv, all }; } });
   say(off < 1e-5, `${team}the page's network and the workers' come to the same: ${compared} decisions, ${sites} of them with places in the arena, differ by ${off.toExponential(1)} at most, with scores up to ${most.toFixed(1)}`);
   say(slow < 1e-4, `${team}without WebAssembly they differ by ${slow.toExponential(1)}`);
   say(!bad.size, `${team}everything it sees is a number${bad.size ? `, but not ${[...bad].join(', ')}` : ''}${Object.keys(big).length ? `. Rather large: ${Object.entries(big).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(', ')}` : ''}`);
@@ -117,6 +117,7 @@ function grown(page, from, to) {
 }
 
 if (args[0] === 'grown') grown(...args.slice(1));
+else if (args[0] === 'copies') copies(args[1], args.slice(2));
 else { const eyes = read(args[1]); copies(args[0]); machinery(args[0], eyes); if (eyes.team === 1) machinery(args[0], { ...eyes, team: 2, list: Math.ceil((5 * 3 + 6) / 4) * 4 }); }
 console.log(wrong.length ? `${wrong.length} things are wrong` : 'all fine');
 process.exit(wrong.length ? 1 : 0);

@@ -1,0 +1,100 @@
+# Learns on the card from what the fighters did and what came of it (PPO). A minibatch is recorded once, as a CUDA graph like the decisions in decide.py: from then on it costs the processor a few
+# calls instead of two thousand. That's why everything it works with always lies in the same place, and why small things that need a loop are worked out here with numpy.
+import contextlib, math, numpy as np, torch, torch.nn as nn, torch.nn.functional as F
+from net import NONE, WORN, Rows, names, after
+GAMMA, LAMBDA, CLIP, PASSES, PULL, ROWS = .997, .95, .2, 3, 1., 9216      # PULL: how fast what a thing has of its own shrinks if nothing needs it. ROWS: so many go through a network at once, more would take too much of the card's memory
+
+def far_off(p, q): return (p.exp() * (p.clamp(min=-30) - q.clamp(min=-30))).sum(1)
+def chances(net, r, c, k, aim, marks):                     # the logarithms of how likely every choice was, and every aim
+    z = net.z; lp = F.log_softmax(net(r, c), 1); e = (k - z.WALKS).clamp(min=0); la = net.aims(e, r.n.gather(1, e[:, None])[:, 0]); net.last = None
+    return lp, F.log_softmax(torch.where((marks[:, None] & 2 > 0) | (torch.arange(z.AIMS, device=k.device) < z.SPOTS), la, -1e9), 1)
+
+class Study:                                               # each: so many decisions of every champion in a minibatch. batches: so many of those in a pass. lock: whoever has it may use the card, this one has it while it's recording
+    def __init__(s, z, bot, judge, opt, each, batches, D, lock=contextlib.nullcontext()):
+        s.z, s.bot, s.judge, s.opt, s.each, s.batches, s.D, s.lock, s.at, s.per, s.many = z, bot, judge, opt, each, batches, D, lock, after(z), 2 * z.team, each * z.CH; s.parts = -(-s.many // ROWS); s.elder = s.news = s.pupils = None; s.more = False
+        new = lambda *shape, kind=torch.int32: torch.zeros(shape, dtype=kind, device=D)
+        s.mine, s.theirs, s.did = new(s.many, s.at.width), new(s.many, s.per - 1, s.at.width), new(s.many, 6)      # a minibatch: rows from the workers | those of the others in the same fights at the same moment | which choice, where to aim, marks, how likely that was, how much better it went than the judge thought, how good it was
+        s.knobs, s.sums, s.lists, s.tapes = new(3, kind=torch.float32), new(8, kind=torch.float32), {}, {}      # knobs: how fast it learns, what trying things is worth, what straying costs
+        s.rest = torch.tensor([[m for m in range(s.per) if m != k] for k in range(s.per)], device=D); s.weights = [p for net in (bot, judge) for p in net.parameters()]; s.own = [p for net in (bot, judge) for k, p in net.named_parameters() if k.endswith(('.own', 'eye.who', 'eye.land'))]
+        if D == 'cuda':
+            s.pool = torch.cuda.graph_pool_handle()        # never two at once, so all can have the same memory
+            for g in opt.param_groups: g.update(lr=s.knobs[0], capturable=True)
+    def grown(s, elder, news, pupils, more): s.elder, s.news, s.pupils, s.more = elder, news, pupils, more      # elder: the version from before growing, which this one shouldn't stray from in fights without anything new. news: what's new or changed. pupils: new champions. more: are there more fighters than it knew?
+    def memory(s): o = s.opt.state_dict(); return o | {'param_groups': [g | {'lr': float(g['lr']), 'capturable': False} for g in o['param_groups']]}      # the optimizer's, as if nothing had ever been recorded
+    def play(s, do, *how):                                 # the first time it just runs, the second time it's recorded, and from then on that is played
+        key = do.__name__, *how
+        if s.D != 'cuda' or key not in s.tapes: s.tapes.setdefault(key, None); return do(*how)
+        if not s.tapes[key]:
+            if sum(map(bool, s.tapes.values())) > 3: return do(*how)
+            graph = torch.cuda.CUDAGraph(); s.opt.zero_grad(set_to_none=True)
+            with s.lock, torch.cuda.graph(graph, pool=s.pool, capture_error_mode='thread_local'): out = do(*how)      # the other thread may go on afterwards, but not in the meantime
+            s.tapes[key] = graph, out; s.opt.zero_grad(set_to_none=True)
+        graph, out = s.tapes[key]; graph.replay(); return out
+    def size(s, who): k = len(who) * s.parts; return s.many // k * k      # how many decisions there are in a minibatch of these champions
+    def slices(s, n): return (slice(i, i + n // s.parts) for i in range(0, n, n // s.parts))      # the parts of a minibatch
+    def worth(s):                                          # what the judge thinks of the moments in s.mine: whole fights, one after the other
+        z = s.z; ids = names(z, s.mine)[0]; h = s.judge.eye(Rows(z, s.mine[:, :z.row].view(torch.float32), ids))[0]; j = torch.arange(s.many, device=s.D); o = (j - j % s.per)[:, None] + s.rest[j % s.per]
+        return s.judge(h, h[o], ids[:, 1], ids[:, 1][o])
+    def known_only(s, ids):                                # rows without anything new or changed, for anybody in the fight, and without more fighters than it knew
+        z, n = s.z, len(ids); fine = lambda t, kind: ~torch.isin(t.reshape(n, -1), s.news[kind]).any(1); r = ids[:, 2 + WORN:2 + WORN + z.places * (1 + WORN + z.HAND)].reshape(n, z.places, -1)
+        old = fine(ids[:, 0], 'who') & fine(ids[:, 2:2 + WORN], 'gear') & fine(r[:, :, 0], 'who') & fine(r[:, :, 1:1 + WORN], 'gear')
+        return old & (r[:, 1:, 0] == NONE).all(1) if s.more else old
+    def step(s, who, copying):                             # one minibatch: from what lies on the table to new weights. who: the champions in it, as many rows each, also in every part. copying: the scripted bots. Returns what the sums are
+        z, c, n = s.z, s.lists[who], s.size(who); mine, theirs = s.mine[:n], s.theirs[:n]; kind, aim, marks = s.did[:n, :3].long().unbind(1); old, adv, back = s.did[:n, 3:].view(torch.float32).unbind(1); lr, warmth, loyal = s.knobs.unbind()
+        s.opt.zero_grad(set_to_none=True); every, wrong, told = names(z, mine)[0], 0, {}
+        if copying: count = torch.isin(every[:, 0], s.pupils).float() if s.elder else torch.ones_like(adv); count = count / count.sum().clamp(min=1)
+        else: adv = (adv - adv.mean()) / (adv.std() + 1e-6)
+        if s.elder: same = s.known_only(every).float(); same = same / same.sum().clamp(min=1)
+        for l in s.slices(n):
+            r = Rows(z, mine[l, :z.row].view(torch.float32), every[l]); how = kind[l], aim[l], marks[l]; lp, la = chances(s.bot, r, c, *how); aimed = marks[l] & 4 > 0
+            new = lp.gather(1, kind[l, None])[:, 0] + aimed * la.gather(1, aim[l, None])[:, 0]; spare = -(lp.exp() * lp.clamp(min=-30)).sum(1) - aimed * (la.exp() * la.clamp(min=-30)).sum(1)
+            if copying: loss = -(new * count[l]).sum(); part = {'right': (lp.argmax(1) == kind[l]).sum() / n}
+            else: ratio = (new - old[l]).exp(); loss = -(torch.min(ratio * adv[l], ratio.clamp(1 - CLIP, 1 + CLIP) * adv[l]) + warmth * spare).sum() / n; part = {'far': (ratio - 1 - (new - old[l])).sum() / n, 'cut': ((ratio - 1).abs() > CLIP).sum() / n}
+            if s.elder:                                    # don't stray from what was good before
+                with torch.no_grad(): was, was_aim = chances(s.elder, r, c, *how)
+                part['stray'] = ((far_off(was, lp) + aimed * far_off(was_aim, la)) * same[l]).sum(); loss = loss + loyal * part['stray']
+            loss.backward()
+            for k, v in (part | {'loss': loss, 'spare': spare.sum() / n}).items(): told[k] = told.get(k, 0) + v.detach()
+        for m, t, true in zip(*(x.chunk(s.per * s.parts) for x in (mine, theirs, back))):      # the judge has to see everybody in the fight
+            q = len(m); all_ = torch.cat([m, t.reshape(-1, s.at.width)]); ids = names(z, all_)[0]; h = s.judge.eye(Rows(z, all_[:, :z.row].view(torch.float32), ids))[0]
+            off = (s.judge(h[:q], h[q:].reshape(q, s.per - 1, -1), ids[:q, 1], ids[q:, 1].reshape(q, -1)) - true).pow(2).sum() / n; (.5 * off).backward(); wrong = wrong + off.detach()
+        size = nn.utils.clip_grad_norm_(s.bot.parameters(), .5) + nn.utils.clip_grad_norm_(s.judge.parameters(), 1.); fine = torch.isfinite(size)
+        for p in s.weights: p.grad = torch.where(fine, p.grad, 0.)      # or the weights would be ruined before anybody looks at the sums
+        s.opt.step(); torch._foreach_mul_([p.data for p in s.own], 1 - lr * PULL)
+        told |= {'judge': 1 - wrong / (back.var() + 1e-6), 'size': size}; s.sums[:len(told)] += torch.stack([*told.values()]); return [*told]
+    def learn(s, kept, blocks, T, copying, lr, warmth, loyal, toy=False, check=None):      # kept: [places, fighters of a group, numbers], blocks: T + 1 places one after the other each. Returns what it was like, the decisions that counted, their champions, and how many decisions and minibatches there were. check: only tells that what the chances are now, and what they were said to be
+        z, D, at, many = s.z, s.D, s.at, s.many; flat = kept.view(-1, at.width); N, B = kept.shape[1], len(blocks); rows = (np.array(blocks)[:, None, None] * (T + 1) + np.arange(T + 1)[:, None]) * N + np.arange(N); now = rows[:, :-1].reshape(-1)
+        put = lambda a: torch.from_numpy(a).to(D)
+        with torch.no_grad():
+            rows, V = put(rows.reshape(-1)), torch.empty(rows.size, device=D)
+            for i in range(0, len(rows), many): l = rows[i:i + many]; torch.index_select(flat, 0, l, out=s.mine[:len(l)]); V[i:i + many] = s.play(s.worth)[:len(l)]
+            tail = flat[:, at.gain:].index_select(0, rows).cpu().numpy().reshape(B, T + 1, N, -1); V = V.cpu().numpy().reshape(B, T + 1, N)
+            head = flat[:, z.row:at.gain].index_select(0, put(now)).view(torch.int16); later = tail[:, 1:]; over, kind, aim, marks = (later[..., at.bytes - at.gain] >> b & 255 for b in (0, 8, 16, 24))      # what came of a decision stands one row further down
+            can = head.gather(1, put(z.ids - 4 * z.list + 3 + 4 * np.maximum(kind.reshape(-1, 1).astype(np.int64) - z.WALKS, 0)))[:, 0].cpu().numpy(); who = head[:, 0].cpu().numpy()
+        floats, on = tail.view(np.float32), 1 - over.astype(np.float32); gain, logp = floats[:, 1:, :, 0], floats[:, :-1, :, at.logp - at.gain]; good, run = np.empty((B, T, N), np.float32), np.zeros((B, N), np.float32)
+        if toy: gain = np.float32(.1) * (kind == z.WALKS)
+        for t in reversed(range(T)): run = gain[:, t] + GAMMA * V[:, t + 1] * on[:, t] - V[:, t] + GAMMA * LAMBDA * on[:, t] * run; good[:, t] = run
+        table = np.empty((B * T * N, 6), np.int32); f = table.view(np.float32)
+        for i, l in enumerate((kind, aim, marks)): table[:, i] = l.reshape(-1)
+        for i, l in enumerate((logp, good, good + V[:, :T])): f[:, 3 + i] = l.reshape(-1)
+        kind, _, marks = table[:, :3].T; use = np.flatnonzero((marks & 1 > 0) & ((marks & 8 > 0) if copying else (marks & 24 == 0)) & ((kind < z.WALKS) | (can > 0) & (can < 8) & (can & 1 > 0))); me = who[use]
+        lists = [l for l in (use[me == c] for c in range(z.CH)) if len(l)]; key = tuple(np.unique(me).tolist()); n, m = s.size(key), 0; each = n // len(key)
+        if key not in s.lists: s.lists[key] = torch.tensor(key, device=D)
+        with torch.no_grad(): numbers = put(table); s.knobs.copy_(torch.tensor([lr, warmth, loyal])); s.sums.zero_()
+        for turn in range(PASSES):
+            picked = np.stack([np.concatenate([np.random.permutation(l) for _ in range(math.ceil(each * s.batches / len(l)))])[:each * s.batches].reshape(s.batches, s.parts, -1) for l in lists], 2).reshape(s.batches, n)
+            with torch.no_grad(): i, w = put(picked), put(now[picked]); o = (w - w % s.per)[:, :, None] + s.rest[w % s.per]
+            for b in range(s.batches):
+                with torch.no_grad(): torch.index_select(flat, 0, w[b], out=s.mine[:n]); torch.index_select(flat, 0, o[b].view(-1), out=s.theirs[:n].view(-1, at.width)); torch.index_select(numbers, 0, i[b], out=s.did[:n])
+                if check: return check(s.compared(s.lists[key], n), floats[:, 1:, :, at.likely - at.gain].reshape(-1)[picked[b]], logp.reshape(-1)[picked[b]], len(use))
+                told = s.play(s.step, key, copying); m += 1
+            sums = dict(zip(told, s.sums.tolist()))
+            if not math.isfinite(sum(sums.values())): raise ArithmeticError('the learning has come to something that is not a number. Go on from state.old.pt')
+            if not copying and sums['far'] / m > .05: break    # far enough from the version that played these
+        del sums['size']; return {k: v / m for k, v in sums.items()} | ({'attacks': float((kind[use] == z.WALKS).mean())} if toy else {}) | {'fewest': min(map(len, lists))}, use, me, B * T * N, m
+    def compared(s, c, n):                                 # for --check: the chances of these decisions by this network, one after the other
+        z, out = s.z, []
+        for l in s.slices(n):
+            mine = s.mine[l]; kind, aim, marks = s.did[l, :3].long().unbind(1)
+            with torch.no_grad(): lp, la = chances(s.bot, Rows(z, mine[:, :z.row].view(torch.float32), names(z, mine)[0]), c, kind, aim, marks); out.append(lp.gather(1, kind[:, None])[:, 0] + (marks & 4 > 0) * la.gather(1, aim[:, None])[:, 0])
+        return torch.cat(out).cpu().numpy()

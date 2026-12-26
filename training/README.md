@@ -10,7 +10,7 @@ Until the first training is done, the game still has the older bots, who know fi
 ## Setting it up
 
 Needs Node (22 is here) and Python with PyTorch and numpy (here that's Python 3.13. If `python` says that there's no torch, it's another one: write `py -3.13` instead). On another computer: `pip install numpy`,
-then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5 GB), and an Nvidia card with 4 GB free. Then, in this folder, see whether everything fits together. That takes about 5 minutes:
+then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5 GB), and an Nvidia card with 3 GB free. Then, in this folder, see whether everything fits together. That takes about 5 minutes:
 
     node eyes.js ../index.html eyes.json
     node check.js ../index.html eyes.json
@@ -27,6 +27,8 @@ then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5
     python learn.py --run runs/main --page ../index.html --workers 8
 
 - **First it looks at the page** and tries out every rune, item and skill, about 5 minutes. After that there's a line every minute.
+- **What a line says:** how much it has learned, how fast it is, and what a decision costs the processor. Two numbers show whether it learns steadily: `far` should stay around .005 and `cut` around .05.
+  Twice that, and it's learning from fights that are too old: fewer fights at once then, `--side 63` for example.
 - **Pause:** Ctrl+C, or a file called `stop` in `runs/main`. It saves first. It also saves every 10 minutes, so a power cut costs 10 minutes at most.
 - **Go on:** the same line again. `--workers` can be different every time: as many as there are free threads, up to 8. So it can also run only at night.
 - **If it ends with an error**, because the graphics driver has crashed for example, the same line goes on as well. In PowerShell this one does that by itself:
@@ -38,7 +40,7 @@ then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5
 - **What to expect:** the first TEST comes after the 20 million copied decisions, with around 40%, because a copy is worse than what it copies. From there it has to rise. On 25 December 2026
   it was 35% after 3 million copied ones, 46% after 6 million, 49% after 9, 54% after 19, 57% after 29, 60% after 49 and 61% after 69. **If it isn't above 50% at 50 million and higher still at 100 million, something's wrong:** stop it and look for the mistake.
 - **Other heavy programs should be off.** The training gives way to everything else, so next to a game or a video render it nearly stands still.
-  It takes about 1 GB of memory with 4 workers. When less than 1.5 GB are free, it saves, gives its own back and waits, and goes on by itself later. `--room 3000` leaves other programs 3 GB, `--room 0` never waits.
+  It takes about 1 GB of memory with 4 workers and 2.2 GB of the card's. When less than 1.5 GB of memory are free, it saves, gives its own back and waits, and goes on by itself later. `--room 3000` leaves other programs 3 GB, `--room 0` never waits.
 
 When it's done, or in between:
 
@@ -64,7 +66,8 @@ It replaces the block TRAINED BOTS at the end of the sim and the line of numbers
   at what it could do before. `--until` counts what it had learned before as well, so this is 100 million more.
 - People's favourite set-ups are in `picks-runes.json` and `picks-items.json`. A champion who isn't in there gets those of similar ones.
 - If the engine itself has changed, or `bots.js`: `node check.js ../index.html runs/main/eyes.json`. `sight.js` sees the same as `observe()` in bots.js, only faster, and has to change along with it. Until it does,
-  the workers notice that and see the slow way. The same goes for `fast.js` and the game.
+  the workers notice that and see the slow way. The same goes for `fast.js` and `alike.js`, which make the game faster for the workers: whenever the page has changed, learn.py first compares 200 fights with
+  those of the page. If a single one differs, it says so and everybody plays the slower version until that has been put right.
 
 ## Two against two
 
@@ -76,19 +79,18 @@ On the first day it plays like one against one, and learns the rest from there. 
 
 ## How long it takes
 
-| | nothing else running, 8 workers | the same, 4 workers | other programs want all 12 threads, 6 workers and `--hurry` |
-|---|---|---|---|
-| small version, 300 million decisions | 3 to 4 hours | 4 to 5 hours | 9 hours |
-| good version, 1.8 billion | 18 to 24 hours | 24 to 30 hours | 50 hours |
-| 100 million more, after something new | about 1 hour | 1.5 hours | 3 hours |
+| processor time that the training gets | 1 thread | 2 threads | 4 threads | 8 workers, nothing else running |
+|---|---|---|---|---|
+| small version, 300 million decisions | 17 hours | 9 hours | 4.5 hours | 3 hours |
+| good version, 1.8 billion | 4 days | 2 days | 26 hours | 18 hours |
+| 100 million more, after something new | 6 hours | 3 hours | 1.5 hours | 1 hour |
 
-The last column was measured: 9,800 decisions a second to learn from, tests included. The others are worked out, because other programs kept the computer busy all day when this was written. A worker makes 5,800
-decisions a second (170 us each) with one of the 6 cores to itself, and two workers on the same core make 2,700 each (350 us). So 8 of them make about 31,000, and four of five are learned from: 1,800,000 / (31 x 0.8 x 3,600)
-= 20 hours, plus half an hour of tests. More workers wouldn't help, there are only 6 cores. The graphics card, an old GTX 1080, isn't the limit, it can learn from 37,000 a second. `log.txt` says after a few
-minutes how fast it really is.
+Measured on 26 December 2026, next to other programs that kept all 12 threads busy: a decision costs about 160 us of processor time, Python included. 4 workers with 2 threads for all of them together made 5,600 to
+10,500 a second, and four of five are learned from. The other columns are worked out. In the last one the graphics card, an old GTX 1080, is the limit: it can decide 98,000 times and learn from that in 2.6 seconds.
+`log.txt` says after a few minutes how fast it really is.
 
-- **One night** of 8 hours brings about 700 million decisions if nothing else is running, more than twice the small version, and 280 million next to other programs. The next evening it goes on where it was, so the
-  good version takes three nights.
+- **One night** of 8 hours brings about 800 million decisions if nothing else is running, more than twice the small version, and next to other programs 140 million for every thread that it gets. The next evening it
+  goes on where it was, so the good version takes three nights.
 - **On a full computer** it gives way to everything else and nearly stands still. `--hurry` runs it at the same priority as other programs, but then they get slower.
 - **It can stop before the end.** If the TEST lines haven't got any better for 200 million decisions, it's done. `best.f32` is always the best so far.
 
@@ -96,14 +98,15 @@ minutes how fast it really is.
 
 | | |
 |---|---|
-| `learn.py`, `net.py` | learning, on the graphics card. The first lines of learn.py list everything it can do |
-| `worker.js`, `play.js` | play the fights, 64 at a time. learn.py starts them |
+| `learn.py`, `net.py` | the training: starts everything, looks after it and saves. The first lines of learn.py list everything it can do |
+| `decide.py`, `study.py` | on the graphics card: decides for everybody in the fights of all workers at once, and learns from what came of it |
+| `worker.js`, `play.js` | play the fights, some hundred at a time. learn.py starts them |
 | `bots.js` | what the bots see and do, and the network as it runs in the game |
 | `sight.js` | what they see once more, faster, for the workers |
 | `eyes.js`, `describe.js`, `inputs.js` | find out what there is to see in the game, and what every rune, item and skill does |
 | `setups.js`, `pairs.js`, `picks-*.json` | who meets whom, with which runes and items |
 | `test.js`, `check.js`, `see.js` | how good is it, is everything right, what do the bots see of a champion |
-| `world.js`, `fast.js` | the game without its page, and faster |
+| `world.js`, `fast.js`, `alike.js` | the game without its page, and faster |
 | `weights.js`, `fit.js`, `names.js` | the numbers, small enough for the page, and into the page |
 | `duos.js` | made-up fights of two against two |
 | `network.md`, `champions.md` | how the network is built and why. What a new champion has to provide |
