@@ -3844,7 +3844,7 @@ champion('yone', {
     const body = (g, me) => g.things.find(o => o.owner === me && o.look === 'body');
     const leave = { name: 'Soul Unbound', cd: atE(22, 19, 16, 13, 10), cast: 0, moves: true, aim: 'spot', least: 300, range: 300, free: true, flees: true, lasts: me => !!me.fx.unbound || !!(me.dash && me.dash.home),
       speed: 1200, behind: 300, time: 5, rise: 3, wait: .5, slowest: .1, haste: .3, share: atE(.25, .275, .3, .325, .35),
-      desc: 'Dash ahead. Your body waits {behind} behind the spot you left. For {time}s you walk through people, up to {haste%} faster, and {share%} of the damage your attacks and skills do is stored. Press again, or wait, to fly back and deal it once more as true damage.',
+      desc: 'Dash ahead. Your body waits {behind} behind the spot you left. For {time}s you walk through people, up to {haste%} faster, and {share%} of the damage your attacks and skills do is stored. Press again, or wait: you finish what you\'re doing, fly back and deal it once more as true damage.',
       now: me => me.fx.unbound && me.fx.unbound.t <= leave.time - leave.wait && !me.fx.unbound.stay && back,
       fire(g, me, c) {
         const at = inArena(me.x - Math.cos(c.a) * this.behind, me.y - Math.sin(c.a) * this.behind, me.r);
@@ -3854,7 +3854,7 @@ champion('yone', {
         tell(me, 'moved', g);
         dash(me, c.a, this.speed, dist(me, c) / this.speed, { to: c });
       } };
-    const back = { ...leave, again: true, aim: 'self', free: false, area: true, type: 'true', cast: .225, shut: true, now: null,
+    const back = { ...leave, again: true, eager: true, aim: 'self', free: false, area: true, type: 'true', cast: .225, shut: true, now: null,
       power: me => me.stored,
       begin(g, me) { cancelAttack(me); me.fx.unbound.t = 1; dash(me, 0, 0, this.cast + .05, { firm: true, shut: true }); },
       fire(g, me, c) {
@@ -3875,12 +3875,14 @@ champion('yone', {
       pips: me => [amount(me, 'gale'), 2, '#8f9bff'],
       bar: me => [me.fx.unbound ? me.fx.unbound.t : 0, 5, '#ff6b7d'],
       setup(me) { me.sword = me.stored = 0; },
-      tick(g, me, dt) {
-        const e = me.fx.unbound;
+      tick(g, me) {
+        const e = me.fx.unbound, q = me.queued, asked = q && q.i === 2;
         if (!e) return;
         const { time, rise, slowest, haste } = this.skills[2];
         e.stay = g.zones.some(z => z.owner === me.foe);    // no way out of there
-        if (e.t <= dt && (me.windup || !tryCast(g, me, 2, me.x, me.y))) e.t += dt;        // by itself he returns as soon as he can, but he finishes an attack first
+        if (asked) me.queued = null;
+        if (asked || e.t < .02) e.due = true;              // he goes back once his time is up, or if he wanted to while he couldn't. But first he finishes what he's doing and what he has asked for
+        if (e.due && (me.windup || me.queued || !ready(me, 2) || !tryCast(g, me, 2, me.x, me.y))) e.t = Math.max(e.t, .05);        // both are longer than any step, or it could run out before he's gone
         body(g, me).t = e.t + 1;
         give(me, 'haste', .1, slowest + (haste - slowest) * Math.min(1, (time - e.t) / rise));
         extend(me, 'drift', .1);
@@ -3906,8 +3908,9 @@ champion('yone', {
           } },
         leave,
         { name: 'Fate Sealed', cd: atR(120, 100, 80), cast: .75, moves: true, shut: true, aim: 'line', range: 1000, w: 112.5, area: true, dmg: atR(200, 400, 600) + .8 * bonus,
-          stun: 1, blink: .05, past: 200, wait: .3, pull: 3000, air: .75, lock: .45,
-          desc: 'After {cast}s stun everyone on a long line for {stun}s and blink behind them. Then they take {dmg} damage, half of it magic, fly to you and stay in the air for {air}s.',
+          stun: 1, blink: .05, past: 200, wait: .3, pull: 3000, air: .75, lock: .45, chain: .2,
+          desc: 'After {cast}s stun everyone on a long line for {stun}s and blink behind them. Then they take {dmg} damage, half of it magic, fly to you and stay in the air for {air}s. Right after your whirlwind hits nobody can dodge it.',
+          begin(g, me) { const { air } = me.foe.fx; if (air && air.t > this.chain) air.t = Math.max(air.t, this.cast + .05); },        // they stay up until it strikes, unless they were about to land
           fire(g, me, c) {
             const { foe } = me, from = { x: me.x, y: me.y }, on = () => canTarget(foe) && covers(this, from, c.a, foe), met = on(), marked = met && !foe.fx.parry;
             if (met && control(g, foe, 'stun', this.stun, 0, by(c))) halt(foe);
