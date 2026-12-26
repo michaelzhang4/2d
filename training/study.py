@@ -2,7 +2,7 @@
 # calls instead of two thousand. That's why everything it works with always lies in the same place, and why small things that need a loop are worked out here with numpy.
 import contextlib, math, numpy as np, torch, torch.nn as nn, torch.nn.functional as F
 from net import NONE, WORN, Rows, names, after
-GAMMA, LAMBDA, LOOK, CLIP, PASSES, PULL, ROWS = .997, .95, .7, .2, 3, 1., 9216      # LAMBDA, LOOK: how far ahead the judge looks when it learns, and how far to say whether a decision was good, see learn(). PULL: how fast what a thing has of its own shrinks if nothing needs it. ROWS: so many go through a network at once, more would take too much of the card's memory
+GAMMA, LAMBDA, LOOK, CLIP, PASSES, PULL, ROWS = .997, .95, .7, .2, 3, .05, 9216      # LAMBDA, LOOK: how far ahead the judge looks when it learns, and how far to say whether a decision was good, see learn(). PULL: how fast what a rune or an item has of its own shrinks if nothing needs it. Champions and buttons keep theirs. ROWS: so many go through a network at once, more would take too much of the card's memory
 
 TRY, PUSH = .003, .03                                      # TRY: the smallest chance that a button should have in practice, as long as it can be pressed. What is never tried is never learned: without it more than half of them had less than 1 in 10,000. PUSH: how hard those below are pushed up
 
@@ -17,7 +17,7 @@ class Study:                                               # each: so many decis
         new = lambda *shape, kind=torch.int32: torch.zeros(shape, dtype=kind, device=D)
         s.mine, s.theirs, s.did = new(s.many, s.at.width), new(s.many, s.per - 1, s.at.width), new(s.many, 6)      # a minibatch: rows from the workers | those of the others in the same fights at the same moment | which choice, where to aim, marks, how likely that was, how much better it went than the judge thought, how good it was
         s.knobs, s.sums, s.lists, s.tapes = new(3, kind=torch.float32), new(8, kind=torch.float32), {}, {}      # knobs: how fast it learns, what trying things is worth, what straying costs
-        s.rest = torch.tensor([[m for m in range(s.per) if m != k] for k in range(s.per)], device=D); s.weights = [p for net in (bot, judge) for p in net.parameters()]; s.own = [p for net in (bot, judge) for k, p in net.named_parameters() if k.endswith(('.own', 'eye.who', 'eye.land'))]
+        s.rest = torch.tensor([[m for m in range(s.per) if m != k] for k in range(s.per)], device=D); s.weights = [p for net in (bot, judge) for p in net.parameters()]; s.own = [p for net in (bot, judge) for k, p in net.named_parameters() if k.endswith('eye.gear.own')]
         if D == 'cuda':
             s.pool = torch.cuda.graph_pool_handle()        # never two at once, so all can have the same memory
             for g in opt.param_groups: g.update(lr=s.knobs[0], capturable=True)

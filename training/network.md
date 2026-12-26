@@ -42,6 +42,8 @@ all buttons, all runes and items, all places in the arena. So something new is h
 - **What is never tried is never learned.** On 26 December 2026 more than half of the buttons that could be pressed had a chance below 1 in 10,000. Yasuo never walled Irelia's ult (0 of 1,046 times, the
   chance was practically zero), though he does better if he is made to (89 instead of 83 points). So in practice every button that can be pressed is pushed up to a chance of .3% at least (`TRY` and `PUSH` in study.py), with a force
   that doesn't vanish when the chance is tiny, as the usual reward for trying things does. After 15 million decisions he walled it in half of all cases.
+- **What each thing has of its own must not fade.** Every champion, button, rune and item has a row of its own next to its description. Until 252 million a pull towards zero (`PULL` 1 in study.py) kept these rows
+  as empty as chance leaves them: wiping them all changed nothing (100.4 +-.8 points, 100 is even). Since then champions and buttons aren't pulled at all, runes and items 20 times less (.05), as some are hardly ever worn.
 - Steps: with `LOOK` .7 a lesson shows the direction far more clearly, so since 214 million they are three times as big.
   It isn't any faster for it: 101.4 (+-.8) points against itself from 23 million decisions before, about as much as with small ones.
 - The first 20 million decisions are a copy of the scripted bots. After that 60% of the fights are against itself, 25% against older versions, mostly those it loses to, 15% against the scripted bots.
