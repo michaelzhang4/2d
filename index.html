@@ -3188,7 +3188,9 @@ champion('mordekaiser', {
     const stopAt = (z, f) => {                             // whoever dashes out of the circle z stops where his way meets it, even if it's over by then
       const d = f.dash, to = d && (d.to || { x: f.x + d.vx * d.t, y: f.y + d.vy * d.t });
       if (!d || dist(z, to) < z.r + .001) return;
-      const x = to.x - f.x, y = to.y - f.y, a = x * x + y * y, b = x * (f.x - z.x) + y * (f.y - z.y), k = max(0, (Math.sqrt(max(0, b * b + a * (z.r ** 2 - dist(z, f) ** 2))) - b) / a);      // how much of it is inside
+      const x = to.x - f.x, y = to.y - f.y, a = x * x + y * y;
+      if (!a) return;                                      // he stands still in it, like Yasuo during Last Breath: within() puts him back
+      const b = x * (f.x - z.x) + y * (f.y - z.y), k = max(0, (Math.sqrt(max(0, b * b + a * (z.r ** 2 - dist(z, f) ** 2))) - b) / a);      // how much of it is inside
       d.t *= k;
       d.to = { x: f.x + x * k, y: f.y + y * k };
     };
