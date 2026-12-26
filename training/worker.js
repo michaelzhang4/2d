@@ -59,8 +59,9 @@ function next() {
   const { mix, who, only, fresh } = plan, news = fresh && fresh.gear.length && Math.random() < .44 ? any(fresh.gear) : null, lv = only ? only.lv || any(w.FIGHTS) : news ? any(S.levels(news)) : any(w.FIGHTS), kind = draw(mix);
   const a = only ? only.who : fresh && fresh.who.length && Math.random() < .25 ? any(fresh.who) : eyes.who[draw(who)], theirs = kind === 1 ? 1 + Math.floor(Math.random() * (versions - 1)) : kind > 1 ? 'hard' : 0, ours = kind === 3 ? 'hard' : 0;
   const fits = k => news && Math.random() < .5 ? S.having(k, lv, news) : S.meet(k, lv), one = (key, bot) => ({ key, gear: only && key === a && !bot ? S.typical(a, only.key, lv) : fits(key), bot });      // so something new is in a bit under a quarter of all set-ups
-  const all = [one(a, ours), one(any(eyes.who), theirs)];
-  if (eyes.team > 1 && Math.random() < 2 / 3) all.push(one(any(eyes.who), ours), one(any(eyes.who), theirs));      // the rest stays one against one, so that it isn't forgotten
+  const all = [one(a, ours)], join = bot => all.push(one(any(eyes.who.filter(k => !all.some(o => o.key === k))), bot));      // no mirrors: every champion only once in a fight
+  join(theirs);
+  if (eyes.team > 1 && Math.random() < 2 / 3) { join(ours); join(theirs); }      // the rest stays one against one, so that it isn't forgotten
   if (Math.random() < .5) for (let i = 0; i < all.length; i += 2) [all[i], all[i + 1]] = [all[i + 1], all[i]];
   return { lv, all, names: all.map(o => typeof o.bot === 'number' ? names[o.bot] : o.bot) };
 }
@@ -88,8 +89,9 @@ function live(g, j, said) {
   const over = !!g.winner || g.t > 60, mine = share(g, 0) - a, theirs = share(g, 1) - b;
   for (let i = 0; i < fighters.length; i++) {
     const f = fighters[i], we = f.side ? theirs : mine, they = f.side ? mine : theirs;
-    // A win counts 1, health half its share: half of that my own and half my side's, against the other side's. With one on each side that's the same
-    came(j + i, ((left(f) - health[i] + we) / 2 - they) / 2 + (g.winner ? g.winner.side === f.side ? 1 : -1 : over ? -.5 : 0), over);
+    // The reward: damage dealt and health left, both as a share of the whole, and nothing extra for winning. What the enemy heals back doesn't count as damage, or it would pay to let them heal. If nobody
+    // wins within 60 s, that costs both a fifth of their health: keeping away from an enemy one can't beat is fine, but not for free. Of the health half is my own and half my side's, with one on each side that's the same. Whoever changes this changes REWARD in learn.py, too
+    came(j + i, (left(f) - health[i] + we) / 2 - they - (over && !g.winner ? .2 : 0), over);
     if (f.bot < 0 && f.hp > 0) { const d = deed(f, from); if (d) did(j + i, ...d, -1); }
   }
   if (over) done(g.fight, g.winner ? g.winner.side : -1, g);

@@ -5,7 +5,7 @@ One network plays every champion, at every level, with any runes and items. It l
 It's told what everybody wears, and a script measures in the game itself what every rune, item and skill does, so it has an idea of a new one before the first fight. Whatever is new gets learned on top of
 what it can do already.
 
-Until the first training is done, the game still has the older bots, who know five champions and no gear.
+Until the first training is done, the game has whatever it was given last.
 
 ## Setting it up
 
@@ -36,6 +36,7 @@ then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5
       do { python learn.py --run runs/main --page ../index.html --workers 8; if ($LASTEXITCODE) { Start-Sleep 60 } } while ($LASTEXITCODE)
 
 - **See how it's doing:** `runs/main/log.txt`. A line starting with TEST comes every 50 million decisions: how many fights out of 100 it wins against the scripted "hard" bots, both with gear, for each champion.
+  Next to it stands what it's rewarded for, damage dealt plus health left: 100 is even, 200 a perfect fight.
   It ends by itself after 1.8 billion decisions. 300 million (`--until 300e6`) is a small version.
 - **What to expect:** the first TEST comes after the 20 million copied decisions, with around 40%, because a copy is worse than what it copies. From there it has to rise. On 25 December 2026
   it was 35% after 3 million copied ones, 46% after 6 million, 49% after 9, 54% after 19, 57% after 29, 60% after 49 and 61% after 69. **If it isn't above 50% at 50 million and higher still at 100 million, something's wrong:** stop it and look for the mistake.
@@ -57,6 +58,8 @@ It replaces the block TRAINED BOTS at the end of the sim and the line of numbers
 ## After adding or changing something in the game
 
 - **Numbers changed a little:** nothing to do. **A lot:** start the same run again with a higher `--until`. It notices what has changed and describes it again.
+- **The reward** is one line in `worker.js`, network.md says why it is what it is. After changing it, raise `REWARD` in learn.py: what the judge has learned is about the old one, so it learns alone for 4 million
+  decisions before the network goes on.
 - **Something new:** a rune, an item, a champion, a place in the arena, or a skill that has got another effect or a second press. Put it into `index.html`. For a champion, look at what the bots see of him with
   `node see.js ../index.html garen` (champions.md says where to keep things so that they can see them). Then
 

@@ -107,7 +107,8 @@ if state:
     for k in 'gear', 'button': now_about[k]['scale'] = dict(about[k]['scale'])
 z = size(now_eyes); bot, judge = Bot(z, told(z, now_about)).to(D), Judge(z, told(z, now_about)).to(D); per, IDS = 2 * z.team, z.ids
 opt = torch.optim.Adam([{'params': bot.parameters()}, {'params': judge.parameters()}], lr=3e-4, eps=1e-5, fused=D == 'cuda')
-n = {'seen': 0, 'learned': 0, 'copied': 0, 'updates': 0, 'tested': 0, 'version': 0, 'broken': 0, 'grown': 0}; pool, best, level, fresh, elder = {}, {'score': -1}, {}, None, None      # pool: how often we've beaten each older version lately. level: how well each champion did in the last test, and in his best
+REWARD, SETTLE = 2, 4e6                                     # REWARD: goes up by one whenever the reward in worker.js changes. Then for SETTLE decisions only the judge learns, because what it knows is about the old one. 1 was half the damage and health, and 1 for winning
+n = {'seen': 0, 'learned': 0, 'copied': 0, 'updates': 0, 'tested': 0, 'version': 0, 'broken': 0, 'grown': 0, 'settle': 0}; pool, best, level, fresh, elder = {}, {'score': -1}, {}, None, None      # pool: how often we've beaten each older version lately. level: how well each champion did in the last test, and in his best
 if growing:
     for net, key in (bot, 'bot'), (judge, 'judge'):
         ways = places(z, now_about, key == 'bot'), state['names'][key]; moved = grow({k: t.cpu() for k, t in net.state_dict().items()}, state[key], *ways); net.load_state_dict(moved)
@@ -126,7 +127,8 @@ elif state:
     if first: n['version'] = n['broken'] = 0               # a copy starts with the skill of the one it comes from, but plays against that one only
     else: pool, best, level, fresh = {k: v for k, v in state['pool'].items() if os.path.exists(at('versions', k)) and os.path.getsize(at('versions', k)) == bot.floats().nbytes // 2}, state['best'], state['level'], state['fresh']; a.copy = state['copy']
     if fresh and not first: fresh['changed'] += changed
-eyes, about = now_eyes, now_about
+if state and state['n'].get('reward', 1) != REWARD: n['settle'] = SETTLE; say(f'the reward has changed, so the judge learns alone for {SETTLE / 1e6:.0f} million decisions')
+n['reward'] = REWARD; eyes, about = now_eyes, now_about
 if a.check or a.toy or a.special: a.copy = 0                # these don't start with copying the scripted bots
 if a.special: a.until = state.get('until') or n['learned'] + (10e6 if a.until == 1.8e9 else a.until)
 if fresh:                                                  # after growing: the version from before, which this one shouldn't stray from in fights without anything new or changed
@@ -321,17 +323,17 @@ def count(results):                                        # how often does the 
             for k in theirs & pool.keys(): pool[k] += .05 * ((f['won'] == side) + .5 * (f['won'] < 0) - pool[k])
 
 def study(blocks):                                         # one lesson
-    copying = n['copied'] < a.copy; p = max(1, (n['learned'] - n['grown']) / 50e6); lr = 3e-4 * max(1 / 3, p ** -.307); warmth = max(.002, .01 * p ** -.449)      # both fall with the logarithm, to a third and a fifth by 1.8 billion
-    out, use, me, seen, steps = desk.learn(decider.kept, blocks, a.T, copying, lr, warmth, .5 * max(.1, 1 - (n['learned'] - n['grown']) / 100e6), a.toy, checked if a.check else None)      # after growing, it may stray from what was good before more and more
-    n['learned'] += len(use); n['seen'] += seen; n['updates'] += steps; n['copied'] += (int(np.isin(me, pupils.cpu()).sum()) if fresh else len(use)) if copying else 0
-    return out | {'lr': lr, 'copying': copying}
+    copying = n['copied'] < a.copy; settling = not copying and n['settle'] > 0; p = max(1, (n['learned'] - n['grown']) / 50e6); lr = 3e-4 * max(1 / 3, p ** -.307); warmth = max(.002, .01 * p ** -.449)      # both fall with the logarithm, to a third and a fifth by 1.8 billion
+    out, use, me, seen, steps = desk.learn(decider.kept, blocks, a.T, copying, lr, warmth, .5 * max(.1, 1 - (n['learned'] - n['grown']) / 100e6), a.toy, checked if a.check else None, settling)      # after growing, it may stray from what was good before more and more
+    n['settle' if settling else 'learned'] += -len(use) if settling else len(use); n['seen'] += seen; n['updates'] += steps; n['copied'] += (int(np.isin(me, pupils.cpu()).sum()) if fresh else len(use)) if copying else 0
+    return out | {'lr': lr, 'copying': copying} | ({'settling': n['settle'] / 1e6} if settling else {})
 def checked(new, page_, own_, many):
     for what, was in ('the network in play.js', page_), ('the one that decided', own_): far = np.abs(new - was); say(f'{many} decisions, {len(new)} of them compared to {what}: the logarithms of their chances differ by {far.max():.1e} at most, {far.mean():.1e} on average, from {was.min():.1f} to {was.max():.1f}')
     raise KeyboardInterrupt
 
-def compare(job, weights):                                 # a test by all workers together. Returns {champion: {'all' or keystone: [wins, fights, undecided]}}, or None if it had to stop
+def compare(job, weights):                                 # a test by all workers together. Returns {champion: {'all' or keystone: [wins, fights, undecided, seconds, damage + health]}}, or None if it had to stop
     for w in crew: w.testing = True; w.tell({'test': job}, b''.join(weights))
-    out = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0, 0])); got = 0
+    out = collections.defaultdict(lambda: collections.defaultdict(lambda: [0] * 5)); got = 0
     while got < len(crew):
         if enough(): return None
         take(.2)
@@ -347,13 +349,13 @@ def test():                                                # each champion again
     if out is None: return
     n['tested'] = n['learned']
     if len(out) < CH: return say('no result of the test, too much of it broke off')
-    rate = {c: v['all'][0] / v['all'][1] for c, v in out.items()}; mean = sum(rate.values()) / len(rate); late = sum(v['all'][2] for v in out.values()) / sum(v['all'][1] for v in out.values())
+    rate = {c: v['all'][0] / v['all'][1] for c, v in out.items()}; mean = sum(rate.values()) / len(rate); late, score = (sum(v['all'][i] for v in out.values()) / sum(v['all'][1] for v in out.values()) for i in (2, 4))
     for c in z.who: level[c] = {'now': rate[c], 'best': max(rate[c], level.get(c, {}).get('best', 0)), 'keys': {k: v for k, v in out[c].items() if k != 'all'}}
-    say(f"TEST after {n['learned'] / 1e6:.3g} million: {mean:.1%} in pairs against hard, {a.fights} fights each, undecided {late:.1%}, {time.time() - t:.0f} s |", '  '.join(f'{c} {rate[c]:.0%}' for c in z.who))
+    say(f"TEST after {n['learned'] / 1e6:.3g} million: {mean:.1%} in pairs against hard, damage + health {100 * score:.0f} where 100 is even, {a.fights} fights each, undecided {late:.1%}, {time.time() - t:.0f} s |", '  '.join(f'{c} {rate[c]:.0%}' for c in z.who))
     if elder:                                              # and is it still as good at what it could do before?
         old = [c for c in z.who if c not in fresh['who']]; out = compare({'pairs': pairs, 'bots': [0, 1], 'who': old, 'foes': old, 'gear': 'meet', 'without': fresh['gear']}, [weights, elder.floats().tobytes()])
         if out: l = [v['all'] for v in out.values()]; k = sum(v[1] for v in l); say(f"  without anything new, against the version it came from: {sum(v[0] + v[2] / 2 for v in l) / k:.1%} (+-{.5 / math.sqrt(k):.1%}), so {'no worse' if sum(v[0] + v[2] / 2 for v in l) / k > .5 - 1 / math.sqrt(k) else 'WORSE'} than before")
-    with open(at('tests.jsonl'), 'a', encoding='utf8') as f: f.write(json.dumps({'learned': n['learned'], 'mean': mean, 'late': late, 'level': level}) + '\n')
+    with open(at('tests.jsonl'), 'a', encoding='utf8') as f: f.write(json.dumps({'learned': n['learned'], 'mean': mean, 'score': score, 'late': late, 'level': level}) + '\n')
     if mean > best['score']: best.update(score=mean, learned=n['learned']); bot.floats().tofile(at('best.f32'))
 
 if a.special and first: keep()

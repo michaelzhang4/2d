@@ -2,7 +2,7 @@
 # calls instead of two thousand. That's why everything it works with always lies in the same place, and why small things that need a loop are worked out here with numpy.
 import contextlib, math, numpy as np, torch, torch.nn as nn, torch.nn.functional as F
 from net import NONE, WORN, Rows, names, after
-GAMMA, LAMBDA, CLIP, PASSES, PULL, ROWS = .997, .95, .2, 3, 1., 9216      # PULL: how fast what a thing has of its own shrinks if nothing needs it. ROWS: so many go through a network at once, more would take too much of the card's memory
+GAMMA, LAMBDA, LOOK, CLIP, PASSES, PULL, ROWS = .997, .95, .7, .2, 3, 1., 9216      # LAMBDA, LOOK: how far ahead the judge looks when it learns, and how far to say whether a decision was good, see learn(). PULL: how fast what a thing has of its own shrinks if nothing needs it. ROWS: so many go through a network at once, more would take too much of the card's memory
 
 def far_off(p, q): return (p.exp() * (p.clamp(min=-30) - q.clamp(min=-30))).sum(1)
 def chances(net, r, c, k, aim, marks):                     # the logarithms of how likely every choice was, and every aim
@@ -39,13 +39,13 @@ class Study:                                               # each: so many decis
         z, n = s.z, len(ids); fine = lambda t, kind: ~torch.isin(t.reshape(n, -1), s.news[kind]).any(1); r = ids[:, 2 + WORN:2 + WORN + z.places * (1 + WORN + z.HAND)].reshape(n, z.places, -1)
         old = fine(ids[:, 0], 'who') & fine(ids[:, 2:2 + WORN], 'gear') & fine(r[:, :, 0], 'who') & fine(r[:, :, 1:1 + WORN], 'gear')
         return old & (r[:, 1:, 0] == NONE).all(1) if s.more else old
-    def step(s, who, copying):                             # one minibatch: from what lies on the table to new weights. who: the champions in it, as many rows each, also in every part. copying: the scripted bots. Returns what the sums are
+    def step(s, who, copying, settling):                   # one minibatch: from what lies on the table to new weights. who: the champions in it, as many rows each, also in every part. copying: the scripted bots. settling: only the judge learns. Returns what the sums are
         z, c, n = s.z, s.lists[who], s.size(who); mine, theirs = s.mine[:n], s.theirs[:n]; kind, aim, marks = s.did[:n, :3].long().unbind(1); old, adv, back = s.did[:n, 3:].view(torch.float32).unbind(1); lr, warmth, loyal = s.knobs.unbind()
         s.opt.zero_grad(set_to_none=True); every, wrong, told = names(z, mine)[0], 0, {}
         if copying: count = torch.isin(every[:, 0], s.pupils).float() if s.elder else torch.ones_like(adv); count = count / count.sum().clamp(min=1)
         else: adv = (adv - adv.mean()) / (adv.std() + 1e-6)
         if s.elder: same = s.known_only(every).float(); same = same / same.sum().clamp(min=1)
-        for l in s.slices(n):
+        for l in () if settling else s.slices(n):
             r = Rows(z, mine[l, :z.row].view(torch.float32), every[l]); how = kind[l], aim[l], marks[l]; lp, la = chances(s.bot, r, c, *how); aimed = marks[l] & 4 > 0
             new = lp.gather(1, kind[l, None])[:, 0] + aimed * la.gather(1, aim[l, None])[:, 0]; spare = -(lp.exp() * lp.clamp(min=-30)).sum(1) - aimed * (la.exp() * la.clamp(min=-30)).sum(1)
             if copying: loss = -(new * count[l]).sum(); part = {'right': (lp.argmax(1) == kind[l]).sum() / n}
@@ -58,11 +58,13 @@ class Study:                                               # each: so many decis
         for m, t, true in zip(*(x.chunk(s.per * s.parts) for x in (mine, theirs, back))):      # the judge has to see everybody in the fight
             q = len(m); all_ = torch.cat([m, t.reshape(-1, s.at.width)]); ids = names(z, all_)[0]; h = s.judge.eye(Rows(z, all_[:, :z.row].view(torch.float32), ids))[0]
             off = (s.judge(h[:q], h[q:].reshape(q, s.per - 1, -1), ids[:q, 1], ids[q:, 1].reshape(q, -1)) - true).pow(2).sum() / n; (.5 * off).backward(); wrong = wrong + off.detach()
-        size = nn.utils.clip_grad_norm_(s.bot.parameters(), .5) + nn.utils.clip_grad_norm_(s.judge.parameters(), 1.); fine = torch.isfinite(size)
-        for p in s.weights: p.grad = torch.where(fine, p.grad, 0.)      # or the weights would be ruined before anybody looks at the sums
-        s.opt.step(); torch._foreach_mul_([p.data for p in s.own], 1 - lr * PULL)
+        size = nn.utils.clip_grad_norm_(s.judge.parameters(), 1.)
+        if not settling: size = size + nn.utils.clip_grad_norm_(s.bot.parameters(), .5)
+        fine = torch.isfinite(size); moves = lambda l: [p for p in l if p.grad is not None]
+        for p in moves(s.weights): p.grad = torch.where(fine, p.grad, 0.)      # or the weights would be ruined before anybody looks at the sums
+        s.opt.step(); torch._foreach_mul_([p.data for p in moves(s.own)], 1 - lr * PULL)
         told |= {'judge': 1 - wrong / (back.var() + 1e-6), 'size': size}; s.sums[:len(told)] += torch.stack([*told.values()]); return [*told]
-    def learn(s, kept, blocks, T, copying, lr, warmth, loyal, toy=False, check=None):      # kept: [places, fighters of a group, numbers], blocks: T + 1 places one after the other each. Returns what it was like, the decisions that counted, their champions, and how many decisions and minibatches there were. check: only tells that what the chances are now, and what they were said to be
+    def learn(s, kept, blocks, T, copying, lr, warmth, loyal, toy=False, check=None, settling=False):      # kept: [places, fighters of a group, numbers], blocks: T + 1 places one after the other each. Returns what it was like, the decisions that counted, their champions, and how many decisions and minibatches there were. check: only tells that what the chances are now, and what they were said to be
         z, D, at, many = s.z, s.D, s.at, s.many; flat = kept.view(-1, at.width); N, B = kept.shape[1], len(blocks); rows = (np.array(blocks)[:, None, None] * (T + 1) + np.arange(T + 1)[:, None]) * N + np.arange(N); now = rows[:, :-1].reshape(-1)
         put = lambda a: torch.from_numpy(a).to(D)
         with torch.no_grad():
@@ -71,12 +73,15 @@ class Study:                                               # each: so many decis
             tail = flat[:, at.gain:].index_select(0, rows).cpu().numpy().reshape(B, T + 1, N, -1); V = V.cpu().numpy().reshape(B, T + 1, N)
             head = flat[:, z.row:at.gain].index_select(0, put(now)).view(torch.int16); later = tail[:, 1:]; over, kind, aim, marks = (later[..., at.bytes - at.gain] >> b & 255 for b in (0, 8, 16, 24))      # what came of a decision stands one row further down
             can = head.gather(1, put(z.ids - 4 * z.list + 3 + 4 * np.maximum(kind.reshape(-1, 1).astype(np.int64) - z.WALKS, 0)))[:, 0].cpu().numpy(); who = head[:, 0].cpu().numpy()
-        floats, on = tail.view(np.float32), 1 - over.astype(np.float32); gain, logp = floats[:, 1:, :, 0], floats[:, :-1, :, at.logp - at.gain]; good, run = np.empty((B, T, N), np.float32), np.zeros((B, N), np.float32)
+        floats, on = tail.view(np.float32), 1 - over.astype(np.float32); gain, logp = floats[:, 1:, :, 0], floats[:, :-1, :, at.logp - at.gain]
         if toy: gain = np.float32(.1) * (kind == z.WALKS)
-        for t in reversed(range(T)): run = gain[:, t] + GAMMA * V[:, t + 1] * on[:, t] - V[:, t] + GAMMA * LAMBDA * on[:, t] * run; good[:, t] = run
+        def ahead(look):                                   # how much better it went than the judge thought. What comes a decision later counts `look` times as much, after that it's the judge's word. With .7 instead of .95 a lesson says as much as one with 6 times as many decisions, and nearly the same (.94)
+            good, run = np.empty((B, T, N), np.float32), np.zeros((B, N), np.float32)
+            for t in reversed(range(T)): run = gain[:, t] + GAMMA * V[:, t + 1] * on[:, t] - V[:, t] + GAMMA * look * on[:, t] * run; good[:, t] = run
+            return good
         table = np.empty((B * T * N, 6), np.int32); f = table.view(np.float32)
         for i, l in enumerate((kind, aim, marks)): table[:, i] = l.reshape(-1)
-        for i, l in enumerate((logp, good, good + V[:, :T])): f[:, 3 + i] = l.reshape(-1)
+        for i, l in enumerate((logp, ahead(LOOK), ahead(1. if settling else LAMBDA) + V[:, :T])): f[:, 3 + i] = l.reshape(-1)      # alone the judge looks as far as it can, or what it has to unlearn would keep coming back to it
         kind, _, marks = table[:, :3].T; use = np.flatnonzero((marks & 1 > 0) & ((marks & 8 > 0) if copying else (marks & 24 == 0)) & ((kind < z.WALKS) | (can > 0) & (can < 8) & (can & 1 > 0))); me = who[use]
         lists = [l for l in (use[me == c] for c in range(z.CH)) if len(l)]; key = tuple(np.unique(me).tolist()); n, m = s.size(key), 0; each = n // len(key)
         if key not in s.lists: s.lists[key] = torch.tensor(key, device=D)
@@ -87,10 +92,10 @@ class Study:                                               # each: so many decis
             for b in range(s.batches):
                 with torch.no_grad(): torch.index_select(flat, 0, w[b], out=s.mine[:n]); torch.index_select(flat, 0, o[b].view(-1), out=s.theirs[:n].view(-1, at.width)); torch.index_select(numbers, 0, i[b], out=s.did[:n])
                 if check: return check(s.compared(s.lists[key], n), floats[:, 1:, :, at.likely - at.gain].reshape(-1)[picked[b]], logp.reshape(-1)[picked[b]], len(use))
-                told = s.play(s.step, key, copying); m += 1
+                told = s.play(s.step, key, copying, settling); m += 1
             sums = dict(zip(told, s.sums.tolist()))
             if not math.isfinite(sum(sums.values())): raise ArithmeticError('the learning has come to something that is not a number. Go on from state.old.pt')
-            if not copying and sums['far'] / m > .05: break    # far enough from the version that played these
+            if sums.get('far', 0) / m > .05: break    # far enough from the version that played these
         del sums['size']; return {k: v / m for k, v in sums.items()} | ({'attacks': float((kind[use] == z.WALKS).mean())} if toy else {}) | {'fewest': min(map(len, lists))}, use, me, B * T * N, m
     def compared(s, c, n):                                 # for --check: the chances of these decisions by this network, one after the other
         z, out = s.z, []

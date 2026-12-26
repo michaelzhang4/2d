@@ -32,8 +32,13 @@ all buttons, all runes and items, all places in the arena. So something new is h
 
 ## How it learns
 
-- Ten decisions a second. It sees its enemy .2 to .3 s late and can't see a quick cast before it's fired, like a person. A win is +1, a loss -1, nobody after 60 s -.5 for both, plus half of every change
-  in (my share of health - theirs). The method is PPO. What happens a second later counts 3% less.
+- Ten decisions a second. It sees its enemy .2 to .3 s late and can't see a quick cast before it's fired, like a person.
+- **The reward is damage dealt plus health left**, both as a share of a health bar, and nothing extra for winning. What the enemy heals back doesn't count as damage, or it would pay to let them heal.
+  If nobody wins within 60 s, both pay a fifth of a health bar: keeping away from an enemy one can't beat is fine, but not for free. While it cost nothing, 6% of its fights against itself went like that after
+  4 million decisions, both running round each other just out of reach. Going in first is a small disadvantage indeed: whoever had to won 47.5% (+-1.6) of 4,274 fights between those who did it most.
+- The method is PPO. What happens a second later counts 3% less. **Whether a decision was good is judged by the next third of a second**, after that it's the judge's word (`LOOK` in study.py). Then it takes
+  95,000 decisions until a lesson is as much signal as chance. With the next two seconds it was 730,000, and both point in nearly the same direction (.93). The judge itself learns from the next two seconds.
+- No mirrors: nobody fights his own kind, neither in practice nor in tests.
 - The first 20 million decisions are a copy of the scripted bots. After that 60% of the fights are against itself, 25% against older versions, mostly those it loses to, 15% against the scripted bots.
 - Set-ups: 35% popular ones (rare picks more often than people play them), 20% popular items with any runes, 15% popular runes with other items, 25% anything that's legal, 5% none.
   So 45% have a random keystone and 40% other items: the bots are there to try set-ups out, not only the usual ones.

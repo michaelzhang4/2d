@@ -32,8 +32,8 @@ function against(o) {                                      // plays pairs and sa
   return t.out;
 }
 function table(out, half) {                                // half: against itself, where a fight nobody wins is half a win
-  const { rate, sure, n, late, t } = inPairs.sum(out, half), won = l => (l[0] + (half ? l[2] / 2 : 0)) / l[1];
-  console.log(`${pc(rate)} of ${n} fights (+-${sure.toFixed(1)}), nobody won in ${pc(late)}, ${t.toFixed(0)} s a fight`);
+  const { rate, sure, n, late, t, score } = inPairs.sum(out, half), won = l => (l[0] + (half ? l[2] / 2 : 0)) / l[1];
+  console.log(`${pc(rate)} of ${n} fights (+-${sure.toFixed(1)}), damage + health ${score.toFixed(0)} where 100 is even, nobody won in ${pc(late)}, ${t.toFixed(0)} s a fight`);
   for (const c of Object.keys(out).sort((a, b) => won(out[a].all) - won(out[b].all))) {
     const { all, ...keys } = out[c];
     console.log(`  ${c.padEnd(12)}${pc(won(all) * 100).padStart(6)} (+-${(50 / Math.sqrt(all[1])).toFixed(0)})   ` + Object.entries(keys).filter(([, v]) => v[1] >= 20).sort((a, b) => b[1][1] - a[1][1]).slice(0, 6).map(([k, v]) => `${name(k)} ${(won(v) * 100).toFixed(0)} (${v[1]})`).join(', '));
@@ -62,7 +62,7 @@ const tests = {
       if (keys.length < 2) { console.log(`${c}: only one popular keystone`); continue; }
       const got = keys.slice(0, 3).map(key => {
         const sums = [], todo = Array.from({ length: +opt.fights }, (_, n) => n), gear = S.typical(c, keys[0], TOP), { runes } = S.typical(c, key, TOP);
-        const next = () => { if (!todo.length) return null; todo.pop(); const b = any(foes), all = [{ key: c, gear: { runes, items: gear.items }, bot: 0 }, { key: b, gear: S.popular(b, TOP, .5), bot: 0 }], us = todo.length % 2; return { lv: TOP, all: us ? all.reverse() : all, us }; };
+        const next = () => { if (!todo.length) return null; todo.pop(); const b = any(foes.filter(k => k !== c)), all = [{ key: c, gear: { runes, items: gear.items }, bot: 0 }, { key: b, gear: S.popular(b, TOP, .5), bot: 0 }], us = todo.length % 2; return { lv: TOP, all: us ? all.reverse() : all, us }; };
         w.HITS.length = 0;
         const step = g => {                                // after every decision: what has happened since the last one
           const me = g.fighters[g.fight.us], s = g.said ||= { hits: [], ready: 0, off: 0, n: 0, far: 0, cd: 0, up: false }, it = me.gear[0], ready = !it.cd && !it.on && (it.up || it.rest);
@@ -88,7 +88,7 @@ const tests = {
     const used = {}, could = {}, add = (o, c, k) => { (o[c] ||= {})[k] = (o[c][k] || 0) + 1; };
     for (const bots of [[0, 0], ['hard', 'hard']]) {
       const todo = who.flatMap(c => Array(Math.ceil(+opt.fights / 10)).fill(c)), into = bots[0] === 0 ? used : could;
-      hall.run({ heat: .5, next() { const lv = any(w.FIGHTS.slice(2)), one = (key, bot) => ({ key, gear: S.meet(key, lv), bot }), c = todo.pop(); return c ? { lv, all: [one(c, bots[0]), one(any(foes), bots[1])] } : null; }, heard: ({ f, s, it }) => add(into, f.key, it ? it.name : s.name) });
+      hall.run({ heat: .5, next() { const lv = any(w.FIGHTS.slice(2)), one = (key, bot) => ({ key, gear: S.meet(key, lv), bot }), c = todo.pop(); return c ? { lv, all: [one(c, bots[0]), one(any(foes.filter(k => k !== c)), bots[1])] } : null; }, heard: ({ f, s, it }) => add(into, f.key, it ? it.name : s.name) });
     }
     for (const c of who) {
       const s = w.newGame(c, c, null, null, TOP).fighters[0].c.skills.map(s => s.name), all = [...new Set([...s, ...Object.keys(could[c] || {})])], never = all.filter(k => !(used[c] || {})[k]);
