@@ -39,6 +39,10 @@ all buttons, all runes and items, all places in the arena. So something new is h
 - The method is PPO. What happens a second later counts 3% less. **Whether a decision was good is judged by the next third of a second**, after that it's the judge's word (`LOOK` in study.py). Then it takes
   95,000 decisions until a lesson is as much signal as chance. With the next two seconds it was 730,000, and both point in nearly the same direction (.93). The judge itself learns from the next two seconds.
 - No mirrors: nobody fights his own kind, neither in practice nor in tests.
+- **What is never tried is never learned.** On 26 December 2026 more than half of the buttons that could be pressed had a chance below 1 in 10,000. Yasuo never walled Irelia's ult (0 of 1,046 times, the
+  chance was practically zero), though he does better if he is made to (89 instead of 83 points). So in practice every button that can be pressed is pushed up to a chance of .3% at least (`TRY` and `PUSH` in study.py), with a force
+  that doesn't vanish when the chance is tiny, as the usual reward for trying things does. After 15 million decisions he walled it in half of all cases.
+- Steps: with `LOOK` .7 a lesson shows the direction far more clearly, so the steps can be bigger. Twice as big made it about twice as fast (102.3 +-.8 against itself from 20 million decisions before).
 - The first 20 million decisions are a copy of the scripted bots. After that 60% of the fights are against itself, 25% against older versions, mostly those it loses to, 15% against the scripted bots.
 - Set-ups: 35% popular ones (rare picks more often than people play them), 20% popular items with any runes, 15% popular runes with other items, 25% anything that's legal, 5% none.
   So 45% have a random keystone and 40% other items: the bots are there to try set-ups out, not only the usual ones.

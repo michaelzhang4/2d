@@ -323,7 +323,7 @@ def count(results):                                        # how often does the 
             for k in theirs & pool.keys(): pool[k] += .05 * ((f['won'] == side) + .5 * (f['won'] < 0) - pool[k])
 
 def study(blocks):                                         # one lesson
-    copying = n['copied'] < a.copy; settling = not copying and n['settle'] > 0; p = max(1, (n['learned'] - n['grown']) / 50e6); lr = 3e-4 * max(1 / 3, p ** -.307); warmth = max(.002, .01 * p ** -.449)      # both fall with the logarithm, to a third and a fifth by 1.8 billion
+    copying = n['copied'] < a.copy; settling = not copying and n['settle'] > 0; p = max(1, (n['learned'] - n['grown']) / 50e6); lr = 9e-4 * max(1 / 3, p ** -.307); warmth = max(.006, .03 * p ** -.449)      # both fall with the logarithm, to a third and a fifth by 1.8 billion
     out, use, me, seen, steps = desk.learn(decider.kept, blocks, a.T, copying, lr, warmth, .5 * max(.1, 1 - (n['learned'] - n['grown']) / 100e6), a.toy, checked if a.check else None, settling)      # after growing, it may stray from what was good before more and more
     n['settle' if settling else 'learned'] += -len(use) if settling else len(use); n['seen'] += seen; n['updates'] += steps; n['copied'] += (int(np.isin(me, pupils.cpu()).sum()) if fresh else len(use)) if copying else 0
     return out | {'lr': lr, 'copying': copying} | ({'settling': n['settle'] / 1e6} if settling else {})

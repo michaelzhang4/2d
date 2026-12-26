@@ -4,6 +4,8 @@ import contextlib, math, numpy as np, torch, torch.nn as nn, torch.nn.functional
 from net import NONE, WORN, Rows, names, after
 GAMMA, LAMBDA, LOOK, CLIP, PASSES, PULL, ROWS = .997, .95, .7, .2, 3, 1., 9216      # LAMBDA, LOOK: how far ahead the judge looks when it learns, and how far to say whether a decision was good, see learn(). PULL: how fast what a thing has of its own shrinks if nothing needs it. ROWS: so many go through a network at once, more would take too much of the card's memory
 
+TRY, PUSH = .003, .03                                      # TRY: the smallest chance that a button should have in practice, as long as it can be pressed. What is never tried is never learned: without it more than half of them had less than 1 in 10,000. PUSH: how hard those below are pushed up
+
 def far_off(p, q): return (p.exp() * (p.clamp(min=-30) - q.clamp(min=-30))).sum(1)
 def chances(net, r, c, k, aim, marks):                     # the logarithms of how likely every choice was, and every aim
     z = net.z; lp = F.log_softmax(net(r, c), 1); e = (k - z.WALKS).clamp(min=0); la = net.aims(e, r.n.gather(1, e[:, None])[:, 0]); net.last = None
@@ -48,8 +50,9 @@ class Study:                                               # each: so many decis
         for l in () if settling else s.slices(n):
             r = Rows(z, mine[l, :z.row].view(torch.float32), every[l]); how = kind[l], aim[l], marks[l]; lp, la = chances(s.bot, r, c, *how); aimed = marks[l] & 4 > 0
             new = lp.gather(1, kind[l, None])[:, 0] + aimed * la.gather(1, aim[l, None])[:, 0]; spare = -(lp.exp() * lp.clamp(min=-30)).sum(1) - aimed * (la.exp() * la.clamp(min=-30)).sum(1)
+            able = r.can > 0; press = lp[:, z.WALKS:]; short = ((math.log(TRY) - press).clamp(min=0) * able).sum(1) / able.sum(1).clamp(min=1)      # how far the buttons are below that, on average. Being pushed does not get weaker the less likely they are, unlike with warmth
             if copying: loss = -(new * count[l]).sum(); part = {'right': (lp.argmax(1) == kind[l]).sum() / n}
-            else: ratio = (new - old[l]).exp(); loss = -(torch.min(ratio * adv[l], ratio.clamp(1 - CLIP, 1 + CLIP) * adv[l]) + warmth * spare).sum() / n; part = {'far': (ratio - 1 - (new - old[l])).sum() / n, 'cut': ((ratio - 1).abs() > CLIP).sum() / n}
+            else: ratio = (new - old[l]).exp(); loss = -(torch.min(ratio * adv[l], ratio.clamp(1 - CLIP, 1 + CLIP) * adv[l]) + warmth * spare - PUSH * short).sum() / n; part = {'far': (ratio - 1 - (new - old[l])).sum() / n, 'cut': ((ratio - 1).abs() > CLIP).sum() / n, 'dead': ((press < math.log(1e-4)) & able).sum() / able.sum().clamp(min=1) / s.parts}
             if s.elder:                                    # don't stray from what was good before
                 with torch.no_grad(): was, was_aim = chances(s.elder, r, c, *how)
                 part['stray'] = ((far_off(was, lp) + aimed * far_off(was_aim, la)) * same[l]).sum(); loss = loss + loyal * part['stray']

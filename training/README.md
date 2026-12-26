@@ -27,8 +27,8 @@ then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5
     python learn.py --run runs/main --page ../index.html --workers 8
 
 - **First it looks at the page** and tries out every rune, item and skill, about 5 minutes. After that there's a line every minute.
-- **What a line says:** how much it has learned, how fast it is, and what a decision costs the processor. Two numbers show whether it learns steadily: `far` should stay around .005 and `cut` around .05.
-  Twice that, and it's learning from fights that are too old: fewer fights at once then, `--side 63` for example.
+- **What a line says:** how much it has learned, how fast it is, and what a decision costs the processor. Two numbers show whether it learns steadily: `far` should stay below .015 and `cut` below .15.
+  More than that, and the steps are too big (`lr` in learn.py), or it's learning from fights that are too old: fewer fights at once then, `--side 63` for example. `dead` is how many buttons are practically never tried, it should stay below .01.
 - **Pause:** Ctrl+C, or a file called `stop` in `runs/main`. It saves first. It also saves every 10 minutes, so a power cut costs 10 minutes at most.
 - **Go on:** the same line again. `--workers` can be different every time: as many as there are free threads, up to 8. So it can also run only at night.
 - **If it ends with an error**, because the graphics driver has crashed for example, the same line goes on as well. In PowerShell this one does that by itself:
