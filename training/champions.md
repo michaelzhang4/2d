@@ -26,6 +26,7 @@ On each skill, next to what the comment above the roster asks for:
 - `free: true` if it also makes sense to point it away from the enemy: dashes, blinks, what's put on the ground. Otherwise the bots only ever aim at and around them.
 - `frees: true` if it can be pressed while held, like Olaf's R. The bots can press it once they've had time to notice.
 - `power(me, foe) { ... }`: the damage it would do right now, before armor. Only if `dmg` isn't nearly all of it. That's how they know that something kills.
+- `put(me, p) { ... }`: only if it has to be aimed past them to catch them, like Irelia's blades: where it has to go for somebody who's at p, { x, y }. The bots go on picking a p around the enemy, and a tap on a phone puts it there for the enemy's own place. `joins(me, p)`: the shape to show while aiming if what it hits isn't around that spot.
 - `aims(me, foe) { ... }`: only if the good places to aim at are special, as for Lunge. Up to 21 points { x, y }, always as many and in the same order.
 - `whom: ['friend', 'self']`: only for something that isn't for enemies, or not only. Without it, what's aimed is for enemies and what isn't is for himself. Nobody needs it in one against one.
 

@@ -733,6 +733,7 @@ function build(key, level = 9, order = SKILLS[key], plus) {
    skill.spell: false if it isn't ability damage     skill.burns: it's damage over time. 'each' if every one of its hits counts for gear     skill.area: hits everyone in a place     skill.resets: the next attack can start at once
    skill.range, w, r, arc and more: the place it hits, see shapes     skill.adds: what it adds to every attack or every few, for gear
    skill.flees: gets its owner out of harm's way, the bots plan for it     skill.eager: pressed again too early it's remembered, too
+   skill.put(me, p): where to aim it so that it catches someone who's at p, if not right there. For the bots and for a tap     skill.joins(me, p): what it hits if it's put there, if that isn't around the spot
    skill.quiet: doesn't count as using a skill     skill.late: an R that counts as used later, the kit says when with tell(me, 'ult', g)
    skill.hails: true if it's worth an attack more to Hail of Blades, false if it uses one up without starting them
    weapon: how the ui block draws it, strokes of [shape, width, fill]. A shape is an SVG path, a circle [x, y, radius] or a part of one [x, y, radius, from, to],
@@ -2327,8 +2328,8 @@ function aimPoint(me, s, n, { f, spot: P, u }) {
   if (s.aims) { const all = s.aims(me, Object.assign(Object.create(f), P)); return all[n % all.length]; }
   if (s.stab) { const a = u + Math.PI + (n % 7 - 3) * TAU / 8, out = s.stab * (.4 + .25 * Math.floor(n / 7)); return { x: P.x + Math.cos(a) * out, y: P.y + Math.sin(a) * out }; }
   const reach = Math.max(100, 340 * (s.cast + (s.speed ? dist(me, P) / s.speed : 0)));
-  const side = (n % 7 - 3) / 3 * reach, out = (Math.floor(n / 7) - 1) * .6 * reach;
-  return { x: P.x + Math.cos(u) * out - Math.sin(u) * side, y: P.y + Math.sin(u) * out + Math.cos(u) * side };
+  const side = (n % 7 - 3) / 3 * reach, out = (Math.floor(n / 7) - 1) * .6 * reach, p = { x: P.x + Math.cos(u) * out - Math.sin(u) * side, y: P.y + Math.sin(u) * out + Math.cos(u) * side };
+  return s.put ? s.put(me, p) : p;
 }
 
 // k: a way to walk, or WALKS + a place in b.list
@@ -2884,7 +2885,7 @@ champion('irelia', {
   base: { hp: [630, 115], hp5: [3.5, .85], mp: [350, 50], mp5: [8, .8], armor: [36, 4.7], mr: [30, 2.05], ad: [65, 3.5], as: [.656, .025], speed: 335, range: 200, windup: .19672, feet: 35 },
   order: 'QEWQQRQWQ',
 
-  // Effects of hers     unsteady: on the enemy, Bladesurge uses it up     dance: she takes less damage, v: how strong the swipe is by now     duet: her first blade is out
+  // Effects of hers     unsteady: on the enemy, Bladesurge uses it up     dance: she takes less damage, v: how strong the swipe is by now     duet: her first blade is out, at: where
   kit: ({ level, even, ad, bonus, ap, atQ, atW, atE, atR }) => {
     const mark = 5, wound = (g, me, f, i, c) => land(g, me, f, me.c.skills[i].dmg, by(c)) && give(f, 'unsteady', mark);
 
@@ -2905,28 +2906,42 @@ champion('irelia', {
 
     // A blade flies to a place in the same time, however far it is, over whoever's in between. there(): where it comes down, or where a Wind Wall stopped it
     const send = (g, me, c, there) => {
-      const s = shoot(g, me, angle(me, c), { src: c, speed: dist(me, c) / duet.fly, range: 1, life: duet.fly, r: 45, gear: true, look: 'blade' });
-      s.lob = () => there(c);
-      s.stop = () => there(s);
+      const from = { x: me.x, y: me.y }, s = shoot(g, me, angle(me, c), { src: c, speed: dist(me, c) / duet.fly, range: 1, life: duet.fly, r: 45, gear: true, look: 'sword', trail: from });
+      const down = ({ x, y }) => { show(g, 'streak', .3, { from, to: { x, y }, side: me.side, soft: true }); show(g, 'puff', .3, { x, y, r: 40 }); there({ x, y }); };
+      s.lob = () => down(c);
+      s.stop = () => down(s);
+    };
+    const beside = ({ x, y }, a, far) => ({ x: x + Math.cos(a) * far, y: y + Math.sin(a) * far }), fits = (me, p) => dist(me, p) <= duet.range + 1 && dist(p, inArena(p.x, p.y, me.r)) < 1;
+    // To catch someone who's at p a blade has to go past them, as seen from there: as far as her range and the arena allow
+    const past = (me, from, p) => { for (let out = 300; out > 0; out -= 50) { const at = beside(p, angle(from, p), out); if (fits(me, at)) return at; } return p; };
+    // Too close to the first one, the second blade flies on in that direction. If it can't, it comes down as near to that as possible, further round the first one
+    const clear = (me, one, { x, y }) => {
+      const far = dist(one, { x, y }), a = angle(one, far > 1 ? { x, y } : me);
+      if (far < duet.apart) for (let n = 0; n < 24; n++) { const at = beside(one, a + (n % 2 ? 1 : -1) * Math.ceil(n / 2) * TAU / 24, duet.apart); if (fits(me, at)) return at; }
+      return { x, y };
     };
     const first = (g, me) => g.things.find(o => o.owner === me && o.look === 'blade');
     const line = (p, q) => ({ x: p.x, y: p.y, a: angle(p, q), s: { aim: 'line', range: dist(p, q), w: duet.w } });
-    const duet = { name: 'Flawless Duet', cd: atE(16, 14.5, 13, 11.5, 10), cost: 50, cast: 0, mid: true, lasts: 'duet', aim: 'spot', range: 775, free: true, area: true, w: 70, dmg: atE(70, 110, 150, 190, 230) + ap, type: 'magic', stun: .75,
-      wait: .15, time: 3.5, fly: .264, meet: .25,
-      desc: 'Send a blade to the cursor, and a second one if you press again within {time}s. Otherwise that one comes to you. They fly at each other: {dmg} magic damage, a {stun}s stun and a mark for Bladesurge.',
+    const duet = { name: 'Flawless Duet', cd: atE(16, 14.5, 13, 11.5, 10), cost: 50, cast: 0, mid: true, lasts: 'duet', eager: true, aim: 'spot', range: 775, area: true, w: 70, apart: 400, dmg: atE(70, 110, 150, 190, 230) + ap, type: 'magic', stun: .75,
+      wait: .25, time: 3.5, fly: .264, meet: .25,
+      desc: 'Send a blade to the cursor, and if you press again within {time}s a second one, at least {apart} away from it. Otherwise that one comes to you. They fly at each other: {dmg} magic damage, a {stun}s stun and a mark for Bladesurge.',
       now: me => me.fx.duet && me.fx.duet.t <= duet.time - duet.wait && second,
+      put: (me, p) => past(me, me.fx.duet ? me.fx.duet.at : me, p),      // the second one as seen from the first, also if it's pressed too early
       fire(g, me, c) {
-        const it = lay(g, me, { look: 'blade', x: c.x, y: c.y, t: this.time + this.fly });
-        send(g, me, c, at => { it.x = at.x; it.y = at.y; });
-        give(me, 'duet', this.time).end = () => {          // otherwise the second one comes by itself, to where she stands
+        const it = lay(g, me, { look: 'blade', x: c.x, y: c.y, way: angle(me, c), t: this.time + this.fly }), out = give(me, 'duet', this.time);
+        out.at = { x: c.x, y: c.y };
+        send(g, me, c, at => { Object.assign(it, at); Object.assign(out.at, at); });
+        out.end = () => {                                  // otherwise the second one comes by itself, to where she stands
           const c = { s: second, i: 2, a: me.face, x: me.x, y: me.y, t: 0 };
           tell(me, 'cast', g, c);
           second.fire(g, me, c);
         };
       } };
     const second = { ...duet, again: true, amid: 3, cost: 0, now: null,
+      joins: (me, p) => line(me.fx.duet.at, clear(me, me.fx.duet.at, p)),
       fire(g, me, c) {
         const from = first(g, me), quit = () => { g.things = g.things.filter(o => o !== blow); };
+        Object.assign(c, clear(me, from, c));
         const blow = lay(g, me, { look: 'duet', ...line(from, c), t: this.fly + this.meet, by: c, go: f => {
           wound(g, me, f, 2, c);
           control(g, f, 'stun', this.stun, 0, by(c));      // even if the damage was blocked: Riposte wants to know
@@ -2935,7 +2950,7 @@ champion('irelia', {
         from.t = this.fly;
         send(g, me, c, at => {
           Object.assign(blow, line(from, at), { t: this.meet });
-          for (const [p, q] of [[from, at], [at, from]]) shoot(g, me, angle(p, q), { from: p, src: c, speed: dist(p, q) / 2 / this.meet, range: 1, life: this.meet, r: 45, gear: true, look: 'blade', lob: () => {}, stop: quit });
+          for (const [p, q] of [[from, at], [at, from]]) shoot(g, me, angle(p, q), { from: p, src: c, speed: dist(p, q) / 2 / this.meet, range: 1, life: this.meet, r: 45, gear: true, look: 'sword', trail: { x: p.x, y: p.y }, lob: () => {}, stop: quit });
         });
       } };
 
@@ -4982,7 +4997,8 @@ function swept(parts, flat) {
 // Where a cast goes: at the enemy, at a place, or in a direction.
 function drawCast(s, me, a, at, color, fill) {
   const { foe } = me, put = (shape, from = me, to = a) => drawShape(shape, from, to, color, fill);
-  if (s.aim === 'target') put({ r: foe.r }, foe);
+  if (s.joins) { const it = s.joins(me, at); put(it.s, it, it.a); }
+  else if (s.aim === 'target') put({ r: foe.r }, foe);
   else if (flies(s)) {
     const to = s.aim === 'spot' ? angle(me, at) : a, { parts, burst, bent } = flight(s, me, to, at);
     put(swept(parts, s.cast), me, to); if (burst) put({ r: burst.r }, burst); if (bent) put(swept(bent.parts), bent, bent.a);
@@ -5092,7 +5108,7 @@ function drawZone(at, r, color, left) {
 
 // What lies on the ground: a place where something will go off, a line that hurts whoever crosses it, or a thing. How long it stays: the thick line gets shorter.
 function drawThing(o) {
-  const { owner, look, a, t, T, r, path, go } = o, { x, y } = spot(o), color = TEAM[owner.side], tied = { body: owner, chains: owner.foe }[look];
+  const { owner, look, a: turn, way: a = turn, t, T, r, path, go } = o, { x, y } = spot(o), color = TEAM[owner.side], tied = { body: owner, chains: owner.foe }[look];
   if (look === 'blade' && t > owner.c.skills[2].time) return;                      // Irelia's, still in the air
   if (o.s && (go ? !path : path && !o.by)) drawShape(o.s, o, a, color, go ? 1 - t / T : 0);             // with a path and nobody's cast it's for its owner, all around the line
   ctx.save();
@@ -5158,6 +5174,11 @@ function drawShot(shot) {
   } else if (s.look === 'grapple') {
     if (!s.gear) { circle(ctx, 0, 0, s.r); ctx.globalAlpha = .3; ctx.fill(); ctx.globalAlpha = 1; }      // Camille's can't hurt anyone
     ctx.rotate(s.a); ctx.lineCap = 'round'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, 0, s.gear ? 10 : s.r - 2, 1.9, -1.9); ctx.stroke();
+  } else if (s.look === 'sword') {                         // Irelia's: you see where it comes from
+    const from = spot(s.trail), x = from.x - s.x, y = from.y - s.y, color = TEAM[s.owner.side], tail = ctx.createLinearGradient(x, y, 0, 0);
+    tail.addColorStop(0, color + '00'); tail.addColorStop(1, color);
+    ctx.strokeStyle = tail; ctx.lineCap = 'round'; ctx.lineWidth = 9; line(ctx, x, y, 0, 0);
+    ctx.strokeStyle = color; ctx.rotate(s.a); ctx.scale(1.9, 1.9); strokes(ctx, LOOKS.blade);
   } else if (s.look === 'blade') {
     ctx.rotate(g.t * 25); ctx.lineWidth = 3; line(ctx, -s.r, 0, s.r, 0); line(ctx, 0, -s.r, 0, s.r);
   } else if (LOOKS[s.look]) {
@@ -5199,7 +5220,7 @@ const VIS = {
   ring(v, p) { ctx.globalAlpha = 1 - p; ctx.strokeStyle = '#fff'; ctx.lineWidth = 12 * (1 - p) + 1; circle(ctx, v.x, v.y, v.r - ctx.lineWidth / 2); ctx.stroke(); ctx.globalAlpha *= .2; ctx.fillStyle = TEAM[v.side]; ctx.fill(); },
   slash(v, p) { ctx.globalAlpha = 1 - p; ctx.strokeStyle = '#fff'; ctx.lineWidth = v.r * .12; ctx.beginPath(); ctx.arc(v.x, v.y, v.r * .94, v.a - v.arc, v.a - v.arc + 2 * v.arc * Math.min(1, p * 2 + .3)); ctx.stroke(); },
   flash(v, p) { ctx.translate(v.x, v.y); ctx.rotate(v.a); ctx.scale(1 / PX, 1 / PX); trace(v.s); ctx.globalAlpha = .55 * (1 - p); ctx.fillStyle = TEAM[v.side]; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * PX; ctx.stroke(); },
-  streak(v, p) { ctx.globalAlpha = 1 - p; ctx.strokeStyle = '#fff'; ctx.lineWidth = 6 * (1 - p); line(ctx, v.from.x, v.from.y, v.to.x, v.to.y); },
+  streak(v, p) { ctx.globalAlpha = (1 - p) * (v.soft ? .6 : 1); ctx.strokeStyle = v.soft ? TEAM[v.side] : '#fff'; ctx.lineWidth = 6 * (1 - p); line(ctx, v.from.x, v.from.y, v.to.x, v.to.y); },
   beam(v, p) { ctx.globalAlpha = 1 - p; ctx.translate(v.x, v.y); ctx.rotate(v.a); ctx.fillStyle = TEAM[v.side]; ctx.fillRect(0, -v.w, v.len, v.w * 2); ctx.fillStyle = '#fff'; ctx.fillRect(0, -v.w * .5, v.len, v.w); },
   click(v, p) { ctx.globalAlpha = 1 - p; ctx.strokeStyle = v.color; ctx.lineWidth = 2; circle(ctx, v.x, v.y, 14 * (1 - p) + 2); ctx.stroke(); },
   light(v) {                                               // Aery. She circles around where she is
@@ -5934,7 +5955,7 @@ function touchMove(e) {
 function touchUp(e) {
   if (e.pointerId === foot) { foot = null; dragging = false; }
   if (!aimer || e.pointerId !== aimer.id) return;
-  const { i, out } = aimer, to = !out ? lastSeen(g.fighters[1]) : aiming !== null && aimedAt();
+  const { i, out } = aimer, me = g.fighters[0], s = form(me, i), foe = lastSeen(g.fighters[1]), to = !out ? s.put ? s.put(me, foe) : foe : aiming !== null && aimedAt();
   aimer = aiming = null;
   if (to && playing() && e.type === 'pointerup') castAt(i, to);
 }

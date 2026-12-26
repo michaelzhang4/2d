@@ -344,8 +344,8 @@ function aimPoint(me, s, n, { f, spot: P, u }) {
   if (s.aims) { const all = s.aims(me, Object.assign(Object.create(f), P)); return all[n % all.length]; }
   if (s.stab) { const a = u + Math.PI + (n % 7 - 3) * TAU / 8, out = s.stab * (.4 + .25 * Math.floor(n / 7)); return { x: P.x + Math.cos(a) * out, y: P.y + Math.sin(a) * out }; }
   const reach = Math.max(100, 340 * (s.cast + (s.speed ? dist(me, P) / s.speed : 0)));
-  const side = (n % 7 - 3) / 3 * reach, out = (Math.floor(n / 7) - 1) * .6 * reach;
-  return { x: P.x + Math.cos(u) * out - Math.sin(u) * side, y: P.y + Math.sin(u) * out + Math.cos(u) * side };
+  const side = (n % 7 - 3) / 3 * reach, out = (Math.floor(n / 7) - 1) * .6 * reach, p = { x: P.x + Math.cos(u) * out - Math.sin(u) * side, y: P.y + Math.sin(u) * out + Math.cos(u) * side };
+  return s.put ? s.put(me, p) : p;
 }
 
 // k: a way to walk, or WALKS + a place in b.list
