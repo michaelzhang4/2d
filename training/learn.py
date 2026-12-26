@@ -356,7 +356,7 @@ def test():                                                # each champion again
         old = [c for c in z.who if c not in fresh['who']]; out = compare({'pairs': pairs, 'bots': [0, 1], 'who': old, 'foes': old, 'gear': 'meet', 'without': fresh['gear']}, [weights, elder.floats().tobytes()])
         if out: l = [v['all'] for v in out.values()]; k = sum(v[1] for v in l); say(f"  without anything new, against the version it came from: {sum(v[0] + v[2] / 2 for v in l) / k:.1%} (+-{.5 / math.sqrt(k):.1%}), so {'no worse' if sum(v[0] + v[2] / 2 for v in l) / k > .5 - 1 / math.sqrt(k) else 'WORSE'} than before")
     with open(at('tests.jsonl'), 'a', encoding='utf8') as f: f.write(json.dumps({'learned': n['learned'], 'mean': mean, 'score': score, 'late': late, 'level': level}) + '\n')
-    if mean > best['score']: best.update(score=mean, learned=n['learned']); bot.floats().tofile(at('best.f32'))
+    if score > best['score']: best.update(score=score, learned=n['learned']); bot.floats().tofile(at('best.f32'))
 
 if a.special and first: keep()
 while True:
