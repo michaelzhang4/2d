@@ -51,6 +51,32 @@ all buttons, all runes and items, all places in the arena. So something new is h
   So 45% have a random keystone and 40% other items: the bots are there to try set-ups out, not only the usual ones.
 - A test every 50 million, in pairs with swapped sides. Goals against the scripted "hard" bots: 80% on average and nobody under 65 (small version: 70 and 55), odd set-ups at most 4 points worse (8).
 
+## Tried, and what came of it
+
+All on 26 December 2026, in pairs with swapped sides. Points are damage plus health, 100 is even.
+
+| | |
+|---|---|
+| four times as many steps, each smaller | worse: 47.6% (+-1.4) of the fights won against the version it came from |
+| hidden layers twice as wide | no gain after 22 million decisions, 51% (+-3) |
+| only five champions, without gear | got from 64% to 73% (+-2) against "hard" within 28 million. So 18 of them take a lot longer, there are 153 match-ups |
+| the average of the last 5 or 9 versions | no difference: 100.4 and 99.8 (+-.8) |
+| never pressing what is unlikely | no difference: 100.7 (+-.8) |
+| every button at .3% or more in practice | blind spots like Yasuo's are gone, but it isn't stronger by that alone |
+| steps three times as big | not faster |
+| champions and buttons keep what's their own | runs since 252 million, no result yet at 266 million |
+
+From 132 to 252 million, about five hours, it got from 108.7 (+-1.1) to 113.4 (+-.9) points against "hard" and from 61% to 65% (+-1.7) of the fights. Most of that came in the first 40 million, right after the reward had changed.
+
+## Rare but good moves: what others do
+
+- **Make the rare moment happen.** OpenAI's Dota bots had learned never to go near Roshan, a strong monster. So he got random health in practice, and sometimes he was easy to kill [1]. Sony's racing bots
+  for Gran Turismo also start in hand-picked situations, like right behind somebody on a long straight. Their teams scored 19.7 points with that and 18.6 without [5].
+- **But not in every fight.** Honor of Kings, one against one: starting always at a random moment was 15% quicker, but the result won only 40% against one that always started at the beginning [6].
+- **Never let a move die.** In Liar's Poker the chances of six good bids fell to between 1 in 10,000 and 1 in 10 million, so they were hardly ever tried. With a reward for trying things none was lost [7].
+  For OpenAI .01 was the best size of that reward, with .1 what the bots did was too random [1].
+- **Next here:** some of the practice fights start in the middle of such moments, like a shadow of Zed's that's just out or an ult that's on its way. First it's measured which moments cost the most points.
+
 ## Runes, items and buttons have a description
 
 `describe.js` plays **the same moment twice, once with the thing and once without**, and writes down what's different. For a rune or an item that's 8 scenes (attacking, using skills, both, being attacked,
@@ -110,4 +136,5 @@ with the network, so this also works when the network itself has got a new part 
 ## Sources
 
 [1] OpenAI Five: arxiv.org/abs/1912.06680 (surgery: 3.3, 4.2, appendix B. The same layers for allied and enemy heroes: appendix H). [2] Honor of Kings, 40 heroes, the state asks and the units answer to
-find the target: arxiv.org/abs/2011.12692. [3] A card game, arxiv.org/abs/2407.05879: for known cards descriptions and names are equally good (68%), for unknown ones it's 43% against 24%. [4] arxiv.org/abs/2101.08001
+find the target: arxiv.org/abs/2011.12692. [3] A card game, arxiv.org/abs/2407.05879: for known cards descriptions and names are equally good (68%), for unknown ones it's 43% against 24%. [4] arxiv.org/abs/2101.08001. [5] Gran Turismo Sophy, Nature 602, 2022:
+cs.utexas.edu/~pstone/Papers/bib2html-links/nature22.pdf. [6] arxiv.org/abs/1912.09729. [7] arxiv.org/abs/2612.09196
