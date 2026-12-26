@@ -741,6 +741,7 @@ function build(key, level = 9, order = SKILLS[key], plus) {
        pure: share of true damage, sure: it lands wherever they are, even: `then` happens even if they dodge },
      landed(g, me, foe, hit) when an attack or skill hits, dodged(g, me, foe, hit) when they dodged it, dealt(g, me, foe, hit) after any damage, that from gear too,
      taken(g, me, foe, hit): the same for damage that I took, mend(me): share by which heals on me are stronger, less(g, me, foe, hit): share of a hit I don't take, far(me): how much further than usual my next attack reaches,
+     leaps(me): how far I could leap with an attack right now, up to the edge of the enemy, or 0. The ui block draws it as a circle around me,
      again(g, me, foe, hit): what a second round of on-hit effects does
    A kit can also say: pierce, mpierce: share of armor and of magic resist they ignore     also: the Q, W and E of the other form, for the menus. The kit gets which form it is */
 const CHAMPS = {
@@ -3598,6 +3599,7 @@ champion('rengar', {
         me.unseen = (den && den !== lair(foe) && !me.fx.shown) || (amount(me, 'thrill') && dist(me, foe) > prey.sight) ? me.unseen + dt : 0;
       },
       far: me => me.order.type !== 'idle' && !me.fx.root && prowls(me) ? prey.far : me.fx.savagery || me.fx.savage ? savagery.far : 0,          // never leaps without being told to
+      leaps: me => prowls(me) && !me.fx.root && !me.dash ? me.c.range - BODY + prey.far : 0,
       start(g, me, foe, d) {
         const hides = prowls(me), leap = hides && !me.fx.root && d > me.c.range + foe.r - BODY, T = leap ? (d - prey.near) / prey.speed : windupOf(me), beat = 1 / attackSpeed(me), far = arm(me, foe) + 110;
         delete me.fx.crouch;                               // he may have called one off
@@ -5366,6 +5368,10 @@ function draw() {
   for (const z of g.zones) drawZone(z, z.r, TEAM[z.owner.side], z.t / z.T);                      // a wall for the enemy
   g.things.forEach(drawThing);
   drawVis(true);
+  if (!g.winner) for (const f of g.fighters) {             // how far Rengar can leap right now: at anyone the circle touches. It's brighter once it does
+    const far = f.c.leaps ? f.c.leaps(f) : 0, { x, y } = spot(f), near = dist(f, f.foe) < far + f.foe.r;
+    if (far) { ctx.save(); circle(ctx, x, y, far / PX); ctx.setLineDash([10, 7]); ctx.globalAlpha = near ? 1 : .55; ctx.lineWidth = near ? 3.5 : 2; ctx.strokeStyle = '#7fd06a'; ctx.stroke(); ctx.restore(); }
+  }
   for (const f of g.fighters) for (const e of Object.values(f.fx)) {
     const color = TEAM[f.side], left = e.t / (e.T ||= e.t);
     if (e.aura) drawZone(f, e.aura, color, left);          // works around them as long as it's there
