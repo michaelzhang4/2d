@@ -18,6 +18,7 @@ It lists what the bots will see of him and what's wrong. Ask yourself: is there 
 | What goes off around him when an effect ends, like Counter Strike | `r` and `by` on the effect | the same |
 | What flies | shoot(). `gear: true` hides it from every bot, only for what can't hurt | when and how close it passes |
 | A place in the arena that means something to him, like Rengar's bushes | `scenery` of his kit: `{ x, y, w, h }`, all the time or only while it's there. Two kinds of them need a `look` each | who's in there, the way in for both, how big it is, whose it is |
+| That the enemy can't see him | `me.unseen`: his `tick` counts for how many seconds they haven't been able to, and sets it back to 0 | nobody can attack him or use a targeted skill on him, and the bots only know where they last saw him |
 | Another version of a key: a second press, a stage, a strengthened one, a form | an object from `now`, the same one every time, not a new one | a button of its own |
 
 On each skill, next to what the comment above the roster asks for:

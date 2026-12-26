@@ -360,6 +360,9 @@ const inArena = (x, y, r) => ({ x: clamp(x, r, W - r), y: clamp(y, r, H - r), r 
 const keepIn = f => { f.x = clamp(f.x, f.r, W - f.r); f.y = clamp(f.y, f.r, H - f.r); };
 const beside = (me, foe, a) => inArena(foe.x + Math.cos(a) * (me.r + foe.r + 4), foe.y + Math.sin(a) * (me.r + foe.r + 4), me.r);
 const canTarget = f => f.hp > 0 && !f.fx.ghost;
+const canSee = f => !(f.unseen > 0);                       // does the enemy see them? Whoever can hide counts in f.unseen for how many seconds they've been out of sight
+const inSight = f => canTarget(f) && canSee(f);            // can the enemy attack them or cast something at them? What's aimed at a place hits them all the same
+const lastSeen = f => canSee(f) ? f : f.at;                // where they are, as far as the enemy knows
 
 /* ---- status effects: fighter.fx[name] = { t: seconds left, v: strength } ----
    stun, air, pin: can't act (air is a knock-up or a pull, pin is being suppressed)     root: can't walk or dash     hush: silenced, no skills and no items
@@ -776,7 +779,7 @@ const CHAMPS = {
           Object.assign(me, far ? inArena(me.x + Math.cos(a) * this.range, me.y + Math.sin(a) * this.range, me.r) : { x: c.x, y: c.y }, { dash: null });
           tell(me, 'moved', g);
           show(g, 'puff', .4, { x: me.x, y: me.y, r: 58 });
-          if (canTarget(me.foe) && dist(me, me.foe) < this.reach)
+          if (inSight(me.foe) && dist(me, me.foe) < this.reach)
             shoot(g, me, angle(me, me.foe), { speed: 2000, range: 5000, r: 15, homing: true, look: 'orb', hit: f => land(g, me, f, this.dmg, by(c)) });
         } },
       { name: 'Trueshot Barrage', cd: atR(120, 105, 90), cost: 100, cast: 1, aim: 'line', range: 3000, w: 160, speed: 2000, dmg: atR(350, 600, 850) + 1.1 * bonus + 1.2 * ap, type: 'magic', area: true,
@@ -1392,7 +1395,7 @@ function tryCast(g, f, i, x, y) {
     return false;
   }
   if (s.aim === 'target') {
-    if (!canTarget(foe)) return false;
+    if (!inSight(foe)) return false;
     if (dist(f, foe) > s.range) { f.order = { type: 'cast', i }; return false; }   // walk into range first
     ({ x, y } = foe);
   }
@@ -1472,10 +1475,10 @@ function strike(g, f, foe, far = reach(f) + 110) {
 }
 
 function followOrder(g, f, dt) {
-  const o = f.order, foe = f.foe, d = dist(f, foe), vis = canTarget(foe), far = reach(f);
+  const o = f.order, foe = f.foe, d = dist(f, foe), vis = inSight(foe), far = reach(f);
   let target = null, goal = null;
   if (o.type === 'move') goal = o;
-  else if (o.type === 'attack') { if (vis) target = foe; else f.order = { type: 'idle' }; }
+  else if (o.type === 'attack') { if (vis) target = foe; else f.order = canSee(foe) ? { type: 'idle' } : { type: 'move', x: foe.at.x, y: foe.at.y }; }      // go and look for them
   else if (o.type === 'amove') { if (vis && d < Math.max(far, 490)) target = foe; else goal = o; }
   else if (o.type === 'idle') { if (vis && d <= far) target = foe; }
   else if (o.type === 'cast') {
@@ -1552,6 +1555,7 @@ function updateFighter(g, f, dt) {
   if (g.zones.length) confine(g, f);
   f.vx = (f.x - x) / dt;
   f.vy = (f.y - y) / dt;
+  if (canSee(f)) { f.at.x = f.x; f.at.y = f.y; }
 }
 
 // ---- game ----
@@ -1561,10 +1565,11 @@ function makeFighter(key, side, brain, level, order, gear) {
     hp: c.hp, max: c.hp, lag: c.hp, mp: c.mp, flash: 0, swing: 0, fx: {}, slows: [], order: { type: 'idle' },
     cd: [0, 0, 0, 0], atkCd: 0, windup: null, cast: null, dash: null, queued: null, shades: [], vitals: [], flow: 0, trial: 0,
     shields: [], gear: [], items: [], hooks: NO_HOOKS, charge: 100, trail: { x, y: H / 2 },
+    at: { x, y: H / 2, vx: 0, vy: 0, r: c.r },             // where the enemy has last seen them
     fought: -Infinity,                                     // when one of the two last did something to the other
     struck: -Infinity,                                     // when they last lost health, were held or slowed, or were hit without damage
     did: { physical: 0, magic: 0, true: 0 },               // how much damage of each type they have done, after armor
-    brain: brain === 'trained' ? trainedBrain() : brain ? { name: brain, lv: LEVELS[brain], next: 0, castAt: rnd(.1, .5), flip: 0, side: 1, look: 0, past: [], last: { x: W - x, y: H / 2, vx: 0, vy: 0, pace: 0 }, ago: 0 } : null };
+    brain: brain === 'trained' ? trainedBrain() : brain ? { name: brain, lv: LEVELS[brain], next: 0, castAt: rnd(.1, .5), flip: 0, side: 1, look: 0, past: [], last: { x: W - x, y: H / 2, vx: 0, vy: 0, pace: 0, fx: {} }, ago: 0 } : null };
   if (c.setup) c.setup(f);
   if (gear) equip(f, gear);
   return f;
@@ -1670,7 +1675,7 @@ const walked = ({ vx, vy, pace }) => Math.hypot(vx, vy) < Math.max(WALKING, pace
 
 // Incoming skills this AI has noticed. threat(t, p): would I be hit at p, t seconds from now?
 function threatsTo(g, me) {
-  const foe = me.foe, lv = me.brain.lv, list = [], c = foe.cast, d = foe.dash;
+  const foe = me.foe, seen = canSee(foe), lv = me.brain.lv, list = [], c = seen ? foe.cast : null, d = seen ? foe.dash : null;
   const add = (src, threat, chance = lv.dodge, s = src.s) => {
     if (src.notice === undefined) src.notice = Math.random() < chance ? g.t + lv.react * rnd(.8, 1.3) : Infinity;
     threat.hard = s.air || s.pulls;                        // a knock-up or a pull
@@ -1688,7 +1693,7 @@ function threatsTo(g, me) {
   };
   for (const s of g.shots) if (s.owner === foe && !s.homing && !s.gear) moving(s.src, s.x, s.y, s.a, s.speed, s.r, 0, s.life);
   if (d && d.hit) moving(d.by, foe.x, foe.y, Math.atan2(d.vy, d.vx), Math.hypot(d.vx, d.vy), d.r, 0, d.t, Infinity);      // whoever a dash touches at its end is hit, too
-  for (const k in foe.fx) if (foe.fx[k].r) {               // what goes off around them when its time is up. That's harder to miss
+  for (const k in foe.fx) if (seen && foe.fx[k].r) {               // what goes off around them when its time is up. That's harder to miss
     const { t: T, r, by } = foe.fx[k];
     add(by, (t, p) => Math.abs(t - T) < .03 && dist(p, then(T)) < r, Math.sqrt(lv.dodge));
   }
@@ -1748,7 +1753,7 @@ function recall(g, me) {
   if (g.t >= me.brain.look) {
     const fx = {};
     for (const k in foe.fx) fx[k] = { ...foe.fx[k] };
-    past.push({ t: g.t, x: foe.x, y: foe.y, vx: foe.vx, vy: foe.vy, pace: speedOf(foe), hp: foe.hp, gone: !canTarget(foe), fx, hangs: !!foe.dash && !!foe.dash.hangs, sides: foe.trial > 0 ? foe.vitals.map(v => v.a) : [], zone: g.zones.length && g.zones.find(z => z.owner === foe) });
+    past.push({ t: g.t, x: foe.x, y: foe.y, vx: foe.vx, vy: foe.vy, pace: speedOf(foe), hp: foe.hp, gone: !inSight(foe), fx, hangs: !!foe.dash && !!foe.dash.hangs, sides: foe.trial > 0 ? foe.vitals.map(v => v.a) : [], zone: g.zones.length && g.zones.find(z => z.owner === foe) });
     me.brain.look = g.t + .03;
   }
   while (past.length > 1 && past[1].t <= g.t - lv.react) past.shift();
@@ -1800,7 +1805,7 @@ function think(g, me) {
       return best;
     },
   };
-  const wanted = () => wary ? evade.r + foe.r + 20 : foe.hangs ? k.d : vis ? plan.spacing(k) : me.c.ranged ? 850 : 310;      // they step sideways while someone is about to dive at them
+  const wanted = () => wary ? evade.r + foe.r + 20 : foe.hangs ? k.d : vis ? plan.spacing(k) : canSee(me.foe) ? me.c.ranged ? 850 : 310 : me.c.ranged ? 950 : 0;      // they step sideways while someone is about to dive at them. If someone hides, they go and look, or stay further away than Rengar leaps
   press(g, me, k);
   if (held) return plan.cast(k);                           // only what works even then is ready
   if (going || me.fx.step) return plan.step && plan.step(k);
@@ -1982,7 +1987,8 @@ const BRAINS = {
    second observe() turns the fight into numbers, the network picks a way
    to walk or a button, and act() carries it out. It only ever sees the
    others as they were 0.2 to 0.3s ago, like a person, so it has to read
-   you, not out-react you. */
+   you, not out-react you. Of someone who hides it only knows where they
+   were last seen. */
 
 const TICK = .1, LAG = [2, 3];                             // seconds per decision, and how many decisions late it sees things (varies)
 const WALKS = 17, SPOTS = 21, AIMS = 37;                   // 16 headings and standing still. Aims: 21 places round the target, then 16 directions
@@ -2058,10 +2064,11 @@ function button(hand, n, ready, cd, far, rank, rest, cost, cast, other, now) {
 }
 
 // Everything about fighter f that anyone watching could see right now, written into S. An enemy's quick cast stays hidden until it's fired.
+// And if they're out of sight themselves, so does where they are and what they're doing there. Health and cooldowns are at the bottom of the screen for everybody.
 function look(g, f, S, { live, rows }, hide) {
-  const { c, fx, dash: d, windup: w } = f, { F, hand } = S, hidden = hide && f.cast && !telegraphed(f.cast.s), cast = hidden ? null : f.cast, own = EYES.own[f.key], quick = attackSpeed(f);
+  const out = !!hide && !canSee(f), at = out ? f.at : f, { c, fx } = f, d = out ? null : f.dash, w = out ? null : f.windup, { F, hand } = S, hidden = hide && f.cast && (out || !telegraphed(f.cast.s)), cast = hidden ? null : f.cast, own = EYES.own[f.key], quick = attackSpeed(f);
   let o = 0;
-  S.t = g.t; S.c = c; S.x = f.x; S.y = f.y; S.vx = f.vx; S.vy = f.vy; S.pace = speedOf(f); S.gone = !canTarget(f); S.hp = f.hp; S.reach = reach(f);
+  S.t = g.t; S.c = c; S.x = at.x; S.y = at.y; S.vx = at.vx; S.vy = at.vy; S.pace = speedOf(f); S.gone = out || !canTarget(f); S.hp = f.hp; S.reach = reach(f);
   S.cast = cast && { a: cast.a, x: cast.x, y: cast.y }; S.dash = d && { vx: d.vx, vy: d.vy, t: d.t };
   F[o++] = f.hp / f.max; F[o++] = f.hp / 1500; F[o++] = c.mp ? f.mp / c.mp : 1; F[o++] = f.mp / 500; F[o++] = S.pace / 430; F[o++] = quick / 2;
   F[o] = F[o + 1] = F[o + 2] = 0;                          // shields, by what they stop
@@ -2099,11 +2106,11 @@ function look(g, f, S, { live, rows }, hide) {
 // shots: { x, y at the time `from`, vx, vy, a, r: how close is a hit, to: when it ends, homing, far: whoever is further along isn't hit }
 // blasts: { t: when, hits: is p in it }, or with a path that hurts to cross until then { t, path }
 function watch(g, me, f, S) {
-  const { shots, blasts } = S, c = f.cast, d = f.dash;
+  const { shots, blasts } = S, seen = canSee(f), c = seen ? f.cast : null, d = seen ? f.dash : null, P = f.at, who = seen ? f : Object.assign(Object.create(f), P);      // who: as far as I know
   // Where they'll be in t seconds. A cast in the middle of a dash of their own hits where that ends
   const then = t => { const v = d || f, k = !d ? t : c && !c.s.walk && !f.fx.air ? Math.min(d.t, t) : 0; return { x: f.x + v.vx * k, y: f.y + v.vy * k, r: f.r }; };
-  for (let i = 0; i < 4; i++) { const { needs } = form(me, i); S.open[i] = !needs || !!needs(f); }
-  for (let n = 0; n < HAND; n++) { S.takes[n] = bite(me, n, f); S.risks[n] = bite(f, n, me); }
+  for (let i = 0; i < 4; i++) { const { needs } = form(me, i); S.open[i] = !needs || !!needs(who); }
+  for (let n = 0; n < HAND; n++) { S.takes[n] = bite(me, n, who); S.risks[n] = bite(who, n, me); }
   S.zone = g.zones.find(z => z.owner === f);
   shots.length = blasts.length = 0;
   const flies = (x, y, a, speed, r, wait, life, homing, far = life * speed * speed) => shots.push({ x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, a, r: r + me.r, from: g.t + wait, to: g.t + wait + life, homing, far });
@@ -2113,7 +2120,7 @@ function watch(g, me, f, S) {
     if (s.over && r) blasts.push({ t: g.t + s.life, hits: p => dist(p, end) < r });          // bursts at the end of its way
   }
   if (d && d.hit) flies(f.x, f.y, Math.atan2(d.vy, d.vx), Math.hypot(d.vx, d.vy), d.r, 0, d.t, false, Infinity);      // whoever a dash touches at its end is hit, too
-  for (const k in f.fx) { const { t, r } = f.fx[k]; if (r) { const from = then(t); blasts.push({ t: g.t + t, hits: p => dist(p, from) < r }); } }
+  for (const k in f.fx) { const { t, r } = f.fx[k]; if (r && seen) { const from = then(t); blasts.push({ t: g.t + t, hits: p => dist(p, from) < r }); } }
   for (const o of g.things) if (o.owner === f && o.go) blasts.push(o.path ? { t: g.t + o.t, path: o } : { t: g.t + o.t, hits: reaches(o.s, o, o.a) });
   if (!c || !telegraphed(c.s)) return;
   const spot = c.s.aim === 'spot';
@@ -2670,7 +2677,7 @@ champion('ambessa', {
         if (d && d.grips && !foe.fx.pin && d.t > .05) { me.dash = null; step.t = step.by.s.window; }        // they've freed themselves
         if (!step) return;
         if (helpless(me) || me.fx.root) { delete me.fx.step; return; }                // being held takes the dash away
-        if (me.cast || me.dash || me.windup || (me.queued && me.queued.i >= 0) || o === step.old || !(chase ? canTarget(foe) : o.type === 'move' || o.type === 'amove')) return;
+        if (me.cast || me.dash || me.windup || (me.queued && me.queued.i >= 0) || o === step.old || !(chase ? inSight(foe) : o.type === 'move' || o.type === 'amove')) return;
         const at = chase ? foe : o, speed = p.speed + speedOf(me), T = clamp(dist(me, at) - (chase ? me.c.feet + foe.c.feet : 0), p.least, p.range) / speed, ends = [];
         delete me.fx.step;
         if (brace && brace.t < T) { brace.t = T; ends.push('brace'); }
@@ -3528,7 +3535,7 @@ champion('rengar', {
     //   savagery, savage: his next attack is the one of Q, or of the strengthened Q     claws, fangs: v more attacks come faster because of it     frenzy: all of them do
     const trophies = level < 6 ? 0 : level < 9 ? 1 : 2, bonus = found * (1 + trophies ** 2 / 100), ad = total - found + bonus;      // one for each champion he has helped to kill by now
     const prey = { name: 'Unseen Predator', far: 620, near: 70, speed: 1450, late: .35, most: 4, keep: 10, alone: 1, run: 1.5, haste: level < 7 ? .3 : level < 13 ? .4 : .5, shown: 2, sight: 710,
-      desc: 'In a bush your attacks reach {far} further: you leap, and everything works on the way. W, E and using up Q give 1 Ferocity each, such an attack only once until you spend it. With {most}, your next Q, W or E takes it all and is a lot stronger. It lasts {keep}s after a fight, {alone}s without one.' };
+      desc: 'In a bush nobody outside of it sees you, but for {shown}s after an attack. Your attacks reach {far} further in there: you leap, and everything works on the way. W, E and using up Q give 1 Ferocity each, such an attack only once until you spend it. With {most}, your next Q, W or E takes it all and is a lot stronger. It lasts {keep}s after a fight, {alone}s without one.' };
 
     const wide = 260, bush = (x, y) => ({ x: x - wide / 2, y, w: wide, h: wide, color: '#4f9a4f' }), bushes = [bush(W / 4, 0), bush(W * 3 / 4, 0), bush(W / 2, H - wide)];          // two champions wide
     const lair = f => 1 + bushes.findIndex(b => f.x >= b.x && f.x <= b.x + b.w && f.y >= b.y && f.y <= b.y + b.h);          // which one their middle is in, 0: none
@@ -3572,8 +3579,8 @@ champion('rengar', {
       hold(g, f, hit) { control(g, f, 'slow', this.time, this.slow, hit); } };
     const snare = { ...bola, again: true, eager: true, dmg: bola.more, now: null, begin(g, me, c) { reveal(me); spend(me); this.throw(me, c); }, hold(g, f, hit) { control(g, f, 'root', this.time, 0, hit); } };
 
-    const hunt = { name: 'Thrill of the Hunt', cd: atR(100, 90, 80), cast: 0, mid: true, aim: 'self', lasts: 'thrill', late: true, time: atR(12, 16, 20), after: 2, haste: atR(.4, .5, .6), adds: ad, armor: atR(15, 20, 25), torn: 4,
-      desc: 'You walk {haste%} faster for up to {time}s. After {after}s you can leap from anywhere, and that attack deals +{adds} and takes {armor} of their armor for {torn}s. Attacking or using W or E ends it.',
+    const hunt = { name: 'Thrill of the Hunt', cd: atR(100, 90, 80), cast: 0, mid: true, aim: 'self', lasts: 'thrill', late: true, time: atR(12, 16, 20), after: 2, haste: atR(.4, .5, .6), sight: prey.sight, adds: ad, armor: atR(15, 20, 25), torn: 4,
+      desc: 'You walk {haste%} faster for up to {time}s. After {after}s nobody sees you from further than {sight} away, and you can leap from anywhere. That attack deals +{adds} and takes {armor} of their armor for {torn}s. Attacking or using W or E ends it.',
       fire(g, me) {
         const thrill = lend(me, 'thrill', this.time, { swift: this.haste });
         thrill.end = () => { tell(me, 'ult', g); if (thrill.v) tell(me, 'moved', g); };
@@ -4769,7 +4776,7 @@ let aiming = null;        // skill slot waiting for a left-click, when quick cas
 let dragging = false;     // right button held: keep walking to the cursor
 
 const playing = () => running && set.mode === 'play';
-const overEnemy = () => canTarget(g.fighters[1]) && dist(cursor, g.fighters[1]) < Math.max(g.fighters[1].r + 26, thumbs ? 28 * PX / real : 0);      // a finger isn't as exact as a mouse
+const overEnemy = () => inSight(g.fighters[1]) && dist(cursor, g.fighters[1]) < Math.max(g.fighters[1].r + 26, thumbs ? 28 * PX / real : 0);      // a finger isn't as exact as a mouse
 const tidy = n => n >= 20 ? Math.round(n) : +n.toFixed(2);
 const percent = v => +(v * 100).toFixed(1) + '%';
 // {dmg} in a description prints skill.dmg, {slow%} prints skill.slow as a percentage
@@ -5002,13 +5009,16 @@ const barsOf = f => [f.c.mp && [f.mp, f.c.mp, f.c.mana ? '#5b8dff' : '#e8d36a'],
 // Grey health: what a skill would heal if they used it right now (Rengar's W)
 const greyOf = f => g.winner ? 0 : Math.max(...f.c.skills.map((_, i) => { const { now, cd, shut } = skillNow(f, i); return now.mends && !cd && !shut ? healing(g, f, now.mends(f)) : 0; }));
 
+// An enemy that the player can't see isn't on the screen. When two AIs fight, and once it's over, everyone is
+const lost = f => set.mode === 'play' && f.side === 1 && !g.winner && !canSee(f);
+
 function drawFighter(f) {
   const { x, y, r, face } = px(f);
   const pose = f.c.ranged ? 0 : f.windup ? -.9 * (1 - f.windup.t / f.windup.T) : f.swing * 5;
   const air = f.fx.air ? Math.min(1, f.fx.air.t * 6) : f.dash && f.dash.carried ? 1 : 0;
   ctx.save();
   ctx.translate(x, y);
-  ctx.globalAlpha = f.hp <= 0 || f.fx.ghost ? .25 : 1;
+  ctx.globalAlpha = f.hp <= 0 || f.fx.ghost ? .25 : canSee(f) ? 1 : .5;      // half there: the enemy doesn't see them
   if (air) { circle(ctx, 0, 0, r); ctx.fillStyle = '#0008'; ctx.fill(); ctx.translate(0, -34 * air); }
   ctx.rotate(face);
   const dots = f.c.pips && f.c.pips(f);
@@ -5062,7 +5072,7 @@ function drawShade(f, s) {
   ctx.translate(x, y);
   ctx.globalAlpha = s.there ? .35 + .4 * Math.min(1, s.t) : .3;      // faint until it has formed
   if (s.there && canSwap(f, s.slot)) { circle(ctx, 0, 0, f.r / PX + 7); ctx.setLineDash([5, 5]); ctx.lineWidth = 2; ctx.strokeStyle = TEAM[f.side]; ctx.stroke(); ctx.setLineDash([]); }
-  ctx.rotate(heading(angle(s, f.foe)));
+  ctx.rotate(heading(angle(s, lastSeen(f.foe))));
   drawBody(ctx, f.c, f.r / PX, TEAM[f.side], 0, '#12151b');
   ctx.restore();
 }
@@ -5212,7 +5222,7 @@ function drawVis(low) {
 const TUFT = new Path2D('M-3 0Q-4-9-12-13Q-10-5-7 0ZM-3 0Q-2-10 0-19Q2-10 3 0ZM3 0Q4-9 12-13Q10-5 7 0Z');
 function drawScenery({ x, y, w, h, color }, key) {
   const p = spot({ x, y }), q = spot({ x: x + w, y: y + h }), wd = Math.abs(p.x - q.x), hg = Math.abs(p.y - q.y), across = Math.round(wd / 38), down = Math.round(hg / 23);
-  const on = g.fighters.some(f => f.key === key && f.x >= x && f.x <= x + w && f.y >= y && f.y <= y + h);
+  const on = g.fighters.some(f => f.key === key && !lost(f) && f.x >= x && f.x <= x + w && f.y >= y && f.y <= y + h);
   ctx.save();
   ctx.translate(Math.min(p.x, q.x), Math.min(p.y, q.y)); ctx.fillStyle = ctx.strokeStyle = color; ctx.lineWidth = 2;
   ctx.globalAlpha = on ? .36 : .2; ctx.fillRect(0, 0, wd, hg);
@@ -5362,22 +5372,22 @@ function draw() {
   for (let x = 100; x < wide; x += 100) line(ctx, x, 0, x, high);
   for (let y = 110; y < high; y += 100) line(ctx, 0, y, wide, y);
 
-  const me = g.fighters[0];
+  const me = g.fighters[0], shown = g.fighters.filter(f => !lost(f));
   for (const f of g.fighters) if (f.c.scenery && (f === me || f.key !== me.key)) for (const s of f.c.scenery) drawScenery(s, f.key);
   for (const f of g.fields) { const z = px({ ...f, r: f.r + f.owner.r }); circle(ctx, z.x, z.y, z.r); ctx.globalAlpha = .22 * Math.min(1, z.t * 2); ctx.fillStyle = '#7fe08f'; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = TEAM[z.owner.side]; ctx.lineWidth = 2; ctx.stroke(); }
   for (const z of g.zones) drawZone(z, z.r, TEAM[z.owner.side], z.t / z.T);                      // a wall for the enemy
   g.things.forEach(drawThing);
   drawVis(true);
-  if (!g.winner) for (const f of g.fighters) {             // how far Rengar can leap right now: at anyone the circle touches. It's brighter once it does
-    const far = f.c.leaps ? f.c.leaps(f) : 0, { x, y } = spot(f), near = dist(f, f.foe) < far + f.foe.r;
+  if (!g.winner) for (const f of shown) {                  // how far Rengar can leap right now: at anyone the circle touches. It's brighter once it does
+    const far = f.c.leaps ? f.c.leaps(f) : 0, { x, y } = spot(f), near = dist(f, lastSeen(f.foe)) < far + f.foe.r;
     if (far) { ctx.save(); circle(ctx, x, y, far / PX); ctx.setLineDash([10, 7]); ctx.globalAlpha = near ? 1 : .55; ctx.lineWidth = near ? 3.5 : 2; ctx.strokeStyle = '#7fd06a'; ctx.stroke(); ctx.restore(); }
   }
-  for (const f of g.fighters) for (const e of Object.values(f.fx)) {
+  for (const f of shown) for (const e of Object.values(f.fx)) {
     const color = TEAM[f.side], left = e.t / (e.T ||= e.t);
     if (e.aura) drawZone(f, e.aura, color, left);          // works around them as long as it's there
     if (e.r) drawShape({ r: e.by && e.by.s.edge ? size(e.by.s, f) : e.r }, f, 0, color, 1 - left);         // goes off when it's over
   }
-  for (const f of g.fighters) if (f.cast) {
+  for (const f of shown) if (f.cast) {
     const { s, i, a, t } = f.cast, slow = [s, f.c.skills[i]].find(o => o && telegraphed(o));       // a long one that's let go early is still drawn
     if (slow) drawCast(s, f, a, f.cast, TEAM[f.side], 1 - t / slow.cast);
   }
@@ -5393,8 +5403,8 @@ function draw() {
 
   g.walls.forEach(drawWall);
   for (const f of g.fighters) for (const s of f.shades) drawShade(f, s);
-  g.fighters.forEach(drawDash);
-  g.fighters.forEach(drawFighter);
+  shown.forEach(drawDash);
+  shown.forEach(drawFighter);
   g.shots.forEach(drawShot);
   const numbers = [];
   for (const v of g.vis) if (v.kind === 'text') { if (!v.tall) makeRoom(v, numbers); if (v.text !== '') numbers.push(v); }
@@ -5901,7 +5911,7 @@ function touchDown(e) {
   const b = e.target.closest('button'), [what, n] = b ? b.dataset.k.split(' ') : [];
   if (what === 'pause') return pause();
   if (!playing() || (e.pointerType === 'mouse' && (!b || e.button))) return;      // a mouse has its own way to walk and attack
-  const [me, foe] = g.fighters;
+  const me = g.fighters[0], foe = lastSeen(g.fighters[1]);
   if (!b) { foot = e.pointerId; track(e); command('move'); }
   else if (what === 'item') useItem(g, me, +n, foe.x, foe.y);
   else if (!me.c.skills[n].rank) return;
@@ -5921,7 +5931,7 @@ function touchMove(e) {
 function touchUp(e) {
   if (e.pointerId === foot) { foot = null; dragging = false; }
   if (!aimer || e.pointerId !== aimer.id) return;
-  const { i, out } = aimer, to = !out ? g.fighters[1] : aiming !== null && aimedAt();
+  const { i, out } = aimer, to = !out ? lastSeen(g.fighters[1]) : aiming !== null && aimedAt();
   aimer = aiming = null;
   if (to && playing() && e.type === 'pointerup') castAt(i, to);
 }

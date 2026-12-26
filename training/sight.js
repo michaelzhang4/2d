@@ -60,10 +60,10 @@ const states = (live, G) => {                              // what gear is up to
     G[o + 2] = most ? Math.min(1, stacks / most) : 0; G[o + 3] = s.up ? 1 : 0;
   }
 };
-// look(), but for everybody at once. cast: the one that can be seen     hides: there's another one, and only its owner knows
+// look(), but for everybody at once. cast: the one that can be seen     hides: there's something that only they themselves know: another cast, or where they are
 function show(g, f, A, S, cast, hides) {
-  const { c, fx, dash: d, windup: w } = f, { F, press: P, far } = S, K = c.seen || digest(c), quick = attackSpeed(f), pace = speedOf(f);
-  S.t = g.t; S.c = c; S.x = f.x; S.y = f.y; S.vx = f.vx; S.vy = f.vy; S.pace = pace; S.gone = !canTarget(f); S.hp = f.hp; S.reach = far[0] = reach(f);
+  const out = hides && !canSee(f), at = out ? f.at : f, { c, fx } = f, d = out ? null : f.dash, w = out ? null : f.windup, { F, press: P, far } = S, K = c.seen || digest(c), quick = attackSpeed(f), pace = speedOf(f);
+  S.t = g.t; S.c = c; S.x = at.x; S.y = at.y; S.vx = at.vx; S.vy = at.vy; S.pace = pace; S.gone = out || !canTarget(f); S.hp = f.hp; S.reach = far[0] = reach(f);
   S.cast = !!cast; if (cast) { S.ca = cast.a; S.cx = cast.x; S.cy = cast.y; }
   S.dash = !!d; if (d) { S.dx = d.vx; S.dy = d.vy; S.dt = d.t; }
   F[0] = f.hp / f.max; F[1] = f.hp / 1500; F[2] = c.mp ? f.mp / c.mp : 1; F[3] = f.mp / 500; F[4] = pace / 430; F[5] = quick / 2;
@@ -77,7 +77,7 @@ function show(g, f, A, S, cast, hides) {
   if (c !== A.c) A.row[0] = A.names[0].get(c.ranged ? 'ranged' : 'melee') ?? 0;
   S.rows[0] = A.row[0];
   for (let i = 0, o = PRESS; i < 4; i++, o += PRESS) {
-    const usual = c.$[i], s = formed(f, i), cd = hides && f.cast.i === i ? 0 : f.cd[i];
+    const usual = c.$[i], s = formed(f, i), cd = hides && f.cast && f.cast.i === i ? 0 : f.cd[i];
     if (s !== A.s[i]) { A.s[i] = s; if (s.whom === null) judge(s); A.row[i + 1] = A.names[i + 1].get(s.name) ?? A.names[i + 1].get(usual.name) ?? 0; }
     far[i + 1] = s.far; S.rows[i + 1] = A.row[i + 1];
     P[o] = freed(f, i, s, cd, cast) ? 1 : 0; P[o + 1] = Math.min(cd, 14) / 14; P[o + 2] = Math.min(cd, 1.5) / 1.5; P[o + 7] = s.far / 1000; P[o + 8] = K.rank[i]; P[o + 9] = K.cd[i]; P[o + 10] = Math.min((s.cost || 0) / (f.mp + 1), 1.5); P[o + 11] = s.cast; P[o + 12] = s !== usual ? 1 : 0; P[o + 13] = cast && cast.i === i ? 1 : 0;
@@ -103,8 +103,8 @@ function glance(g) {
   for (const f of g.fighters) {
     const A = f.sight || (f.sight = new Sight(f)), S = A.now = A.seen[g.beat & 3], c = f.cast;
     show(g, f, A, S, c, false);
-    S.hidden = !!c && !telegraphed(c.s);
-    if (S.hidden) show(g, f, A, S.veiled || (S.veiled = new Moment()), null, true);      // an enemy's quick cast can't be seen before it's fired
+    S.hidden = !canSee(f) || (!!c && !telegraphed(c.s));
+    if (S.hidden) show(g, f, A, S.veiled || (S.veiled = new Moment()), null, true);      // an enemy's quick cast can't be seen before it's fired, and one who hides not at all
   }
 }
 
@@ -127,10 +127,10 @@ function bites(g, f, foe) {
 class Meeting { constructor() { this.marks = new Float32Array(EYES.marks); this.open = [true, true, true, true]; this.takes = new Float64Array(HAND); this.risks = new Float64Array(HAND); this.shots = []; this.blasts = []; this.zone = undefined; } }
 const DANGER = { open: [], takes: [], risks: [], shots: null, blasts: null, zone: undefined };
 function meets(g, me, f, W) {
-  const A = me.sight, c = f.cast, d = f.dash, { shots, things, zones } = g;
-  for (let i = 0; i < 4; i++) { const { needs } = A.s[i]; W.open[i] = !needs || !!needs(f); }
-  const mine = bites(g, me, f), his = bites(g, f, me);
-  for (let n = 0; n < HAND; n++) { W.takes[n] = mine[n]; W.risks[n] = his[n]; }
+  const A = me.sight, seen = canSee(f), c = seen ? f.cast : null, d = seen ? f.dash : null, P = f.at, who = seen ? f : Object.assign(Object.create(f), P), { shots, things, zones } = g;      // see watch()
+  for (let i = 0; i < 4; i++) { const { needs } = A.s[i]; W.open[i] = !needs || !!needs(who); }
+  if (seen) { const mine = bites(g, me, f), his = bites(g, f, me); for (let n = 0; n < HAND; n++) { W.takes[n] = mine[n]; W.risks[n] = his[n]; } }
+  else for (let n = 0; n < HAND; n++) { W.takes[n] = bite(me, n, who); W.risks[n] = bite(who, n, me); }
   W.zone = undefined; for (let n = 0; n < zones.length; n++) if (zones[n].owner === f) { W.zone = zones[n]; break; }
   if (W.shots.length) W.shots.length = 0; if (W.blasts.length) W.blasts.length = 0;
   let any = !!(d && d.hit) || !!(c && telegraphed(c.s));

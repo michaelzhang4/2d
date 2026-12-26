@@ -32,7 +32,7 @@ all buttons, all runes and items, all places in the arena. So something new is h
 
 ## How it learns
 
-- Ten decisions a second. It sees its enemy .2 to .3 s late and can't see a quick cast before it's fired, like a person.
+- Ten decisions a second. It sees its enemy .2 to .3 s late and can't see a quick cast before it's fired, like a person. Of someone who hides (Rengar in a bush or with his R) it only knows where they were last seen.
 - **The reward is damage dealt plus health left**, both as a share of a health bar, and nothing extra for winning. What the enemy heals back doesn't count as damage, or it would pay to let them heal.
   If nobody wins within 60 s, both pay a fifth of a health bar: keeping away from an enemy one can't beat is fine, but not for free. While it cost nothing, 6% of its fights against itself went like that after
   4 million decisions, both running round each other just out of reach. Going in first is a small disadvantage indeed: whoever had to won 47.5% (+-1.6) of 4,274 fights between those who did it most.

@@ -4,7 +4,8 @@
    second observe() turns the fight into numbers, the network picks a way
    to walk or a button, and act() carries it out. It only ever sees the
    others as they were 0.2 to 0.3s ago, like a person, so it has to read
-   you, not out-react you. */
+   you, not out-react you. Of someone who hides it only knows where they
+   were last seen. */
 
 const TICK = .1, LAG = [2, 3];                             // seconds per decision, and how many decisions late it sees things (varies)
 const WALKS = 17, SPOTS = 21, AIMS = 37;                   // 16 headings and standing still. Aims: 21 places round the target, then 16 directions
@@ -80,10 +81,11 @@ function button(hand, n, ready, cd, far, rank, rest, cost, cast, other, now) {
 }
 
 // Everything about fighter f that anyone watching could see right now, written into S. An enemy's quick cast stays hidden until it's fired.
+// And if they're out of sight themselves, so does where they are and what they're doing there. Health and cooldowns are at the bottom of the screen for everybody.
 function look(g, f, S, { live, rows }, hide) {
-  const { c, fx, dash: d, windup: w } = f, { F, hand } = S, hidden = hide && f.cast && !telegraphed(f.cast.s), cast = hidden ? null : f.cast, own = EYES.own[f.key], quick = attackSpeed(f);
+  const out = !!hide && !canSee(f), at = out ? f.at : f, { c, fx } = f, d = out ? null : f.dash, w = out ? null : f.windup, { F, hand } = S, hidden = hide && f.cast && (out || !telegraphed(f.cast.s)), cast = hidden ? null : f.cast, own = EYES.own[f.key], quick = attackSpeed(f);
   let o = 0;
-  S.t = g.t; S.c = c; S.x = f.x; S.y = f.y; S.vx = f.vx; S.vy = f.vy; S.pace = speedOf(f); S.gone = !canTarget(f); S.hp = f.hp; S.reach = reach(f);
+  S.t = g.t; S.c = c; S.x = at.x; S.y = at.y; S.vx = at.vx; S.vy = at.vy; S.pace = speedOf(f); S.gone = out || !canTarget(f); S.hp = f.hp; S.reach = reach(f);
   S.cast = cast && { a: cast.a, x: cast.x, y: cast.y }; S.dash = d && { vx: d.vx, vy: d.vy, t: d.t };
   F[o++] = f.hp / f.max; F[o++] = f.hp / 1500; F[o++] = c.mp ? f.mp / c.mp : 1; F[o++] = f.mp / 500; F[o++] = S.pace / 430; F[o++] = quick / 2;
   F[o] = F[o + 1] = F[o + 2] = 0;                          // shields, by what they stop
@@ -121,11 +123,11 @@ function look(g, f, S, { live, rows }, hide) {
 // shots: { x, y at the time `from`, vx, vy, a, r: how close is a hit, to: when it ends, homing, far: whoever is further along isn't hit }
 // blasts: { t: when, hits: is p in it }, or with a path that hurts to cross until then { t, path }
 function watch(g, me, f, S) {
-  const { shots, blasts } = S, c = f.cast, d = f.dash;
+  const { shots, blasts } = S, seen = canSee(f), c = seen ? f.cast : null, d = seen ? f.dash : null, P = f.at, who = seen ? f : Object.assign(Object.create(f), P);      // who: as far as I know
   // Where they'll be in t seconds. A cast in the middle of a dash of their own hits where that ends
   const then = t => { const v = d || f, k = !d ? t : c && !c.s.walk && !f.fx.air ? Math.min(d.t, t) : 0; return { x: f.x + v.vx * k, y: f.y + v.vy * k, r: f.r }; };
-  for (let i = 0; i < 4; i++) { const { needs } = form(me, i); S.open[i] = !needs || !!needs(f); }
-  for (let n = 0; n < HAND; n++) { S.takes[n] = bite(me, n, f); S.risks[n] = bite(f, n, me); }
+  for (let i = 0; i < 4; i++) { const { needs } = form(me, i); S.open[i] = !needs || !!needs(who); }
+  for (let n = 0; n < HAND; n++) { S.takes[n] = bite(me, n, who); S.risks[n] = bite(who, n, me); }
   S.zone = g.zones.find(z => z.owner === f);
   shots.length = blasts.length = 0;
   const flies = (x, y, a, speed, r, wait, life, homing, far = life * speed * speed) => shots.push({ x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, a, r: r + me.r, from: g.t + wait, to: g.t + wait + life, homing, far });
@@ -135,7 +137,7 @@ function watch(g, me, f, S) {
     if (s.over && r) blasts.push({ t: g.t + s.life, hits: p => dist(p, end) < r });          // bursts at the end of its way
   }
   if (d && d.hit) flies(f.x, f.y, Math.atan2(d.vy, d.vx), Math.hypot(d.vx, d.vy), d.r, 0, d.t, false, Infinity);      // whoever a dash touches at its end is hit, too
-  for (const k in f.fx) { const { t, r } = f.fx[k]; if (r) { const from = then(t); blasts.push({ t: g.t + t, hits: p => dist(p, from) < r }); } }
+  for (const k in f.fx) { const { t, r } = f.fx[k]; if (r && seen) { const from = then(t); blasts.push({ t: g.t + t, hits: p => dist(p, from) < r }); } }
   for (const o of g.things) if (o.owner === f && o.go) blasts.push(o.path ? { t: g.t + o.t, path: o } : { t: g.t + o.t, hits: reaches(o.s, o, o.a) });
   if (!c || !telegraphed(c.s)) return;
   const spot = c.s.aim === 'spot';
