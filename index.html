@@ -880,7 +880,7 @@ const CHAMPS = {
       for (const v of me.vitals) v.wait -= dt;
       if (me.trial > 0) {
         if (d < ult.near) give(me, 'haste', p.time, ult.haste, true);        // as if she had just hit one
-        if ((me.trial -= dt) <= 0) me.vitals = [];
+        if ((me.trial -= dt) <= 0) { me.trial = 0; me.vitals = []; }      // over: those she hits from now on don't count for it
         return;
       }
       if (d > p.lose || me.vitals.some(v => v.wait < -p.stay)) me.vitals = [];
@@ -938,7 +938,7 @@ const CHAMPS = {
         desc: 'Your next two attacks are {quick%} faster. The first slows by {slow%}, the second deals {crit%} more damage.',
         fire(g, me) { cancelAttack(me); give(me, 'blade', 4, 2); give(me, 'quick', 4, this.quick); } },
       { name: 'Grand Challenge', cd: atR(110, 90, 70), cost: 100, cast: 0, aim: 'target', range: 500, near: 500, haste: .2 + atR(.1, .2, .3), time: 8, r: 600, heal: atR(80, 105, 130) + .7 * bonus, stay: 5,
-        desc: 'All four sides become vitals for {time}s, and you run {haste%} faster near the enemy. Hit all four to make a zone that heals you {heal} a second for {stay}s.',
+        desc: 'All four sides become vitals for {time}s, and you run {haste%} faster near the enemy. Hit all four in that time to make a zone that heals you {heal} a second for {stay}s.',
         fire(g, me) { me.trial = this.time; me.vitals = [0, 1, 2, 3].map(n => ({ a: n * TAU / 4, wait: .5 })); } },
     ] }),
 
@@ -1635,8 +1635,9 @@ function step(g, dt) {
   }));
 
   if (g.fields.length) g.fields = g.fields.filter(z => {
+    if ((z.t -= dt) <= 1e-9) return false;                 // first, or there would be one more heal just as it ends
     if ((z.tick -= dt) <= 0) { z.tick += .25; if (dist(z, z.owner) < z.r + z.owner.r) heal(g, z.owner, z.heal / 4); }
-    return (z.t -= dt) > 0;
+    return true;
   });
 
   if (g.zones.length) g.zones = g.zones.filter(z => {
