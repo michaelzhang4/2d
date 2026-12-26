@@ -38,7 +38,7 @@ then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5
 - **What to expect:** the first TEST comes after the 20 million copied decisions, with around 40%, because a copy is worse than what it copies. From there it has to rise. On 25 December 2026
   it was 35% after 3 million copied ones, 46% after 6 million, 49% after 9, 54% after 19, 57% after 29, 60% after 49 and 61% after 69. **If it isn't above 50% at 50 million and higher still at 100 million, something's wrong:** stop it and look for the mistake.
 - **Other heavy programs should be off.** The training gives way to everything else, so next to a game or a video render it nearly stands still.
-  With 4 workers it also takes about 1.5 GB of memory.
+  It takes about 1 GB of memory with 4 workers. When less than 1.5 GB are free, it saves, gives its own back and waits, and goes on by itself later. `--room 3000` leaves other programs 3 GB, `--room 0` never waits.
 
 When it's done, or in between:
 
@@ -63,7 +63,8 @@ It replaces the block TRAINED BOTS at the end of the sim and the line of numbers
   Everything that's known stays as it is, only what's new gets described and learned: more fights have it, and a new champion starts as a copy of his scripted bot. Every test also says whether it has got worse
   at what it could do before. `--until` counts what it had learned before as well, so this is 100 million more.
 - People's favourite set-ups are in `picks-runes.json` and `picks-items.json`. A champion who isn't in there gets those of similar ones.
-- If the engine itself has changed: `node check.js ../index.html runs/main/eyes.json`.
+- If the engine itself has changed, or `bots.js`: `node check.js ../index.html runs/main/eyes.json`. `sight.js` sees the same as `observe()` in bots.js, only faster, and has to change along with it. Until it does,
+  the workers notice that and see the slow way. The same goes for `fast.js` and the game.
 
 ## Two against two
 
@@ -98,6 +99,7 @@ minutes how fast it really is.
 | `learn.py`, `net.py` | learning, on the graphics card. The first lines of learn.py list everything it can do |
 | `worker.js`, `play.js` | play the fights, 64 at a time. learn.py starts them |
 | `bots.js` | what the bots see and do, and the network as it runs in the game |
+| `sight.js` | what they see once more, faster, for the workers |
 | `eyes.js`, `describe.js`, `inputs.js` | find out what there is to see in the game, and what every rune, item and skill does |
 | `setups.js`, `pairs.js`, `picks-*.json` | who meets whom, with which runes and items |
 | `test.js`, `check.js`, `see.js` | how good is it, is everything right, what do the bots see of a champion |

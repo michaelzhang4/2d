@@ -4,6 +4,7 @@
 # To stop it: make a file called "stop" in the run's folder, or press Ctrl+C. Either way it saves first.
 # A fight in which the game itself fails is written to errors.jsonl and left out. A worker that dies or hangs is started again.
 #   --hurry                      at normal priority, for a short try while other programs are running. Otherwise it gives way to everything
+#   --room 2000                  MB of memory that other programs should always have. When less is free it saves, waits and gives nearly all of its own back, and goes on by itself later
 #   --champs a.js b.js          champions that aren't in the page yet
 #   --toy                        the only reward is .1 for every order to attack: does it learn to do nothing else? Shows within minutes whether the learning works
 #   --check                      do the workers' network and this one come to the same chances? One block, then it stops
@@ -13,6 +14,9 @@
 # In the run's folder: state.pt (everything), last.f32 and best.f32 (weights for test.js and fit.js), eyes.json, about.json (descriptions), log.txt, tests.jsonl, errors.jsonl, versions/ (older ones to play against)
 import argparse, collections, ctypes, json, math, os, queue, random, shutil, struct, subprocess, sys, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+try:                                                        # let the processor sleep while it waits for the card, instead of asking all the time. This has to come before the card is first used
+    cu = ctypes.WinDLL('nvcuda.dll') if os.name == 'nt' else ctypes.CDLL('libcuda.so.1'); cu.cuInit(0); cu.cuDevicePrimaryCtxSetFlags_v2(0, 4)
+except (OSError, AttributeError): pass
 import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
 from net import NONE, WORN, Size, Rows, Bot, Judge, places, grow
 
@@ -20,7 +24,7 @@ a = argparse.ArgumentParser()
 a.add_argument('--run', required=True); a.add_argument('--page'); a.add_argument('--champs', nargs='*', default=[]); a.add_argument('--eyes'); a.add_argument('--about'); a.add_argument('--grow'); a.add_argument('--team', type=int)
 a.add_argument('--workers', type=int, default=4); a.add_argument('--side', type=int, default=64); a.add_argument('--versions', type=int, default=4); a.add_argument('--T', type=int, default=64)
 a.add_argument('--until', type=float, default=1.8e9); a.add_argument('--minutes', type=float, default=1e9); a.add_argument('--copy', type=float, default=20e6); a.add_argument('--each', type=int, default=1024); a.add_argument('--batches', type=int, default=4)
-a.add_argument('--test', type=float, default=50e6); a.add_argument('--fights', type=int, default=300); a.add_argument('--save', type=float, default=10); a.add_argument('--tell', type=float, default=60); a.add_argument('--device', default='cuda')
+a.add_argument('--test', type=float, default=50e6); a.add_argument('--fights', type=int, default=300); a.add_argument('--save', type=float, default=10); a.add_argument('--tell', type=float, default=60); a.add_argument('--device', default='cuda'); a.add_argument('--room', type=int, default=1500)
 a.add_argument('--special', nargs=3); a.add_argument('--from', dest='start'); a.add_argument('--check', action='store_true'); a.add_argument('--toy', action='store_true'); a.add_argument('--duos', action='store_true'); a.add_argument('--hurry', action='store_true')
 a = a.parse_args()
 D, GAMMA, LAMBDA, CLIP, PASSES, PULL, LOYAL = a.device, .997, .95, .2, 3, 1., .5      # PULL: how fast what a thing has of its own shrinks if nothing needs it. LOYAL: see below, after growing
@@ -45,6 +49,14 @@ def write(name, what):
     return at(name)
 def load(name):
     with open(name, encoding='utf8') as f: return json.load(f)
+def free():                                                # MB of memory that nobody is using right now
+    if os.name == 'nt': m = (ctypes.c_uint64 * 8)(64); ctypes.windll.kernel32.GlobalMemoryStatusEx(m); return m[2] >> 20
+    try:
+        with open('/proc/meminfo') as f: return next(int(l.split()[1]) >> 10 for l in f if l.startswith('MemAvailable'))
+    except (OSError, StopIteration): return math.inf
+def give_back(*programs):                                  # what this one and those aren't using at the moment. Nine tenths of learn.py are only needed for the start: the card's libraries. What's missed comes back by itself
+    if os.name == 'nt':
+        for handle in [-1] + [int(p._handle) for p in programs]: ctypes.windll.psapi.EmptyWorkingSet(ctypes.c_void_p(handle))
 
 # ---- where we are: a run that goes on, a copy of another one, one that grows, or a new one ----
 for name in 'stop', 'stop.txt':
@@ -171,6 +183,7 @@ class Worker(threading.Thread):
             hello, _ = s.read(); assert (hello['ROW'], hello['ID'], hello['size'] * 4) == (z.row, IDS, len(now)), f"{hello} doesn't fit {z.row}, {IDS} and {len(now) // 4}"
             block = 0
             while True:
+                while resting: s.heard = time.time(); time.sleep(.5)      # see mind()
                 if not s.jobs.empty():                     # a test in between
                     job = s.jobs.get(); s.send({'test': job['test']}, *job['weights']); out = s.read()[0]
                     while 'testing' in out: out = s.read()[0]
@@ -189,7 +202,19 @@ def hire(no):
         try: return Worker(no)
         except OSError as e: say(f"worker {no} can't start: {e!r}"); rest(60)
         if enough(): return crew[no]
-def take(wait):                                            # one more block, if there is one within that many seconds. Looks after the workers on the way
+resting, low, calm, spoke, trimmed = False, math.inf, 0, 0, 0
+def mind():                                                # other programs need the memory: nobody plays until there's enough again. Everything stays as it is, only the memory goes back
+    global resting, low, calm, spoke, trimmed, saved, seen0, learned0, told_, busy
+    t, mb = time.time(), free()
+    if not resting:
+        low = math.inf if mb >= a.room else min(low, t)
+        if t - low > 10: resting, calm, spoke, trimmed = True, t, t, 0; save(); saved = t; say(f"waiting, only {mb} MB of memory are free. Saved after {n['learned'] / 1e6:.2f} million")
+    elif mb < a.room + 1000: calm = t                      # about what it takes itself
+    elif t - calm > 30: resting, low = False, math.inf; seen0, learned0, told_, busy = n['seen'], n['learned'], t, 0; say(f'going on, {mb} MB of memory are free')
+    if resting and t - spoke > 600: spoke = t; say(f'still waiting, {mb} MB of memory are free')
+    if t - trimmed > (20 if resting else min(300, max(20, t - began))): trimmed = t; give_back(*(w.p for w in crew))
+def take(wait):                                            # one more block, if there is one within that many seconds. Looks after the workers and the memory on the way
+    mind()
     for w in crew:
         if time.time() - w.heard > 1200: say(f'worker {w.no} has said nothing for 20 minutes'); w.heard = time.time(); w.p.kill()
     try: x, data = blocks.get(timeout=wait)

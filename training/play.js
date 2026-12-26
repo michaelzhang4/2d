@@ -8,7 +8,7 @@
 //     broken({ fight, t, error }): something in the game went wrong. That fight ends there and counts for nobody, all others go on
 //   With eyes.team 2, a fight can have two or four fighters. The game only knows two so far: what makes a fight of four and plays it on is make and step below, see duos.js
 //     row: writes down what learning needs, see worker.js. Without it nothing is kept
-const world = require('./world.js');
+const fs = require('fs'), path = require('path'), world = require('./world.js');
 const WANT = `newGame, step, tryCast, useItem, form, dist, angle, turn, clamp, inArena, ORDER, FIGHTS, TRAINED, RUNES, SHARDS, ITEMS, GEAR, EYES, observe, busy, act, needsAim, aimAllowed, aimPoint, trainedBrain, known, extras, partsOf, machine, DID,
   WALKS, SPOTS, AIMS, HAND, PRESS, SHEET, SITE, LIVE, STATES, ABOUT, MINE, THEIRS, KEY, HELD, LAND, SETUP, SIDE, WIDE, DEEP, HEADS, SMALL, SAYS`;
 // Hears of every skill and item that worked, whoever pressed it: that's how the network learns from the scripted bots, and how the tests count what gets used
@@ -18,10 +18,41 @@ const MORE = `const DID = []; {
   useItem = (g, f, slot, x, y) => { const ok = useItem.plain(g, f, slot, x, y); if (ok) DID.push({ g, f, n: HAND + slot, it: f.items[slot], x, y }); return ok; };
   useItem.plain = use;
 }`;
-function open(file, eyes, more = {}) {
-  const w = world(file, { eyes, quiet: true, fast: true, ...more, want: WANT + (more.want ? ', ' + more.want : ''), more: MORE + (more.more || '') });
-  Object.assign(w.extras, { no: 0, bot: 0, eye: null, told: null, wakes: false, saw: null });      // what's written on a fighter below, see fast.js
+const SIGHT = () => `\nconst { glance, witness } = (() => {\n${fs.readFileSync(path.join(__dirname, 'sight.js'), 'utf8')}\nreturn { glance, witness };\n})();\n`;
+// slow: everything as in the page, only for comparisons
+function open(file, eyes, { slow = false, ...more } = {}) {
+  const get = faster => world(file, { eyes, quiet: true, fast: true, faster, ...more, want: WANT + (faster ? ', glance, witness' : '') + (more.want ? ', ' + more.want : ''), more: MORE + (faster ? SIGHT() : '') + (more.more || '') });
+  let w = get(!slow);
+  if (!slow && !w.faster) w = get(false);                  // the game has changed, and world.js has said so
+  Object.assign(w.extras, { no: 0, bot: 0, eye: null, told: null, wakes: false, saw: null, will: null, sight: null });      // what's written on a fighter below, see fast.js
+  if (w.faster) { const off = differs(w, eyes); if (off) { console.error(`sight.js doesn't see the same as bots.js any more, so everything is seen the slow way: ${off}`); w.glance = null; } }
   return w;
+}
+const called = ({ bot }) => typeof bot === 'number' ? 'trained' : bot, duel = w => ({ lv, all: [p, q] }) => w.newGame(p.key, q.key, called(p), called(q), lv, undefined, undefined, p.gear, q.gear);
+// Do sight.js and observe() come to the same numbers? A few seconds of fights between everybody, played by chance. check.js looks at far more
+function differs(w, eyes, fights = 18, looks = 20, count = {}) {
+  const { FIGHTS, make = duel(w), step } = w, { who } = eyes, any = l => l[Math.floor(Math.random() * l.length)], gear = () => ({ runes: Object.keys(w.RUNES).filter(() => Math.random() < .1), items: Array.from({ length: 4 }, () => any(Object.keys(w.ITEMS))) });
+  const A = new Float32Array(4096 * eyes.team), B = new Float32Array(A.length), a = new Uint32Array(A.buffer), b = new Uint32Array(B.buffer), before = w.dice(5);
+  try {
+    for (let n = 0; n < fights; n++) {
+      const g = make({ lv: any(FIGHTS), all: Array.from({ length: eyes.team > 1 && Math.random() < .7 ? 4 : 2 }, (_, i) => ({ key: i ? any(who) : who[n % who.length], gear: gear(), bot: 0 })) });
+      for (const f of g.fighters) { f.brain.next = Infinity; f.eye = w.trainedBrain(); }
+      while (g.t < 0) step(g, 1 / 60);
+      for (let t = 0; t < looks && !g.winner; t++) {
+        w.glance(g);
+        for (const f of g.fighters) {
+          const { brain } = f, d = w.dice(), end = w.observe(g, f, A, 0), after = w.dice(); count.looks = (count.looks || 0) + 1;
+          f.eye.did = brain.did; f.brain = f.eye; w.dice(d); w.witness(g, f, B, 0); f.brain = brain;
+          for (let i = 0; i < end; i++) if (a[i] !== b[i]) return `number ${i} of ${f.key} against ${f.foe.key} is ${B[i]} instead of ${A[i]}, after ${count.looks} looks`;
+          if (w.dice() !== after) return 'it draws other random numbers';
+          for (let i = 0; i < brain.size; i++) { const p = brain.list[i], q = f.eye.list[i]; if (p.n !== q.n || p.s !== q.s || p.row !== q.row || p.place !== q.place || p.can !== q.can) return `button ${i} of ${f.key}`; }
+        }
+        for (const f of g.fighters) if (f.hp > 0 && !w.busy(f)) { const ways = w.WALKS + f.brain.size, k = Math.floor(Math.random() * ways), e = f.brain.list[k - w.WALKS]; if (!e || e.can) w.act(w.home ? w.home(g, f) : g, f, k, Math.floor(Math.random() * w.SPOTS)); }
+        for (let i = 0; i < 6 && !g.winner; i++) step(g, 1 / 60);
+      }
+    }
+  } catch (e) { return String(e.stack).split('\n').slice(0, 3).join(' '); } finally { w.dice(before); }
+  return null;
 }
 
 // How long the parts of a row of numbers are, see observe() in bots.js. net.py takes them apart in the same way
@@ -32,7 +63,7 @@ function layout(w, eyes) {
 }
 
 function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
-  const { observe, busy, act, needsAim, aimAllowed, step, home = g => g, DID, WALKS, AIMS, HAND, PRESS, SHEET, SITE, STATES, MINE, THEIRS, KEY, HELD, LAND, SETUP, SIDE, WIDE, DEEP, HEADS, SMALL, SAYS } = w, L = layout(w, eyes), { places } = L;
+  const { observe, glance = null, witness, busy, act, needsAim, aimAllowed, step, home = g => g, DID, WALKS, AIMS, HAND, PRESS, SHEET, SITE, STATES, MINE, THEIRS, KEY, HELD, LAND, SETUP, SIDE, WIDE, DEEP, HEADS, SMALL, SAYS } = w, L = layout(w, eyes), { places } = L;
   const per = 2 * eyes.team, many = per * side, who = eyes.who, CH = who.length, { traits, marks } = eyes, ROW = L.row, steps = Math.round(.1 / dt);
 
   // ---- the network, for a list of fighters at once: layer by layer, and 64 inputs of a layer at a time, so that weights only have to come from slow memory once ----
@@ -147,7 +178,7 @@ function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
     for (let n = 0; n < AIMS; n++) if (aimAllowed(s, n)) { const p = w.aimPoint(f, s, n, f.brain.near), off = spot ? w.dist(land(p), to) : w.turn(w.angle(f, p), a) * 1000 + w.dist(p, { x, y }) / 100; if (off < top) { top = off; best = n; } }
     return best;
   }
-  const called = ({ bot }) => typeof bot === 'number' ? 'trained' : bot, make = w.make || (({ lv, all: [p, q] }) => w.newGame(p.key, q.key, called(p), called(q), lv, undefined, undefined, p.gear, q.gear));
+  const make = w.make || duel(w);
   function fight(next) {
     const o = next();
     if (!o) return null;
@@ -165,15 +196,15 @@ function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
   // Scripted bots have a second brain that sees what the network would see in their place
   function inside(f, run) { const { brain } = f; if (f.eye) f.brain = f.eye; run(); f.brain = brain; }
   function see(g, f, X, o) {
-    inside(f, () => {
-      if (f.told) {                                        // it's told that it has other gear than it really has. That gear does nothing, so it all looks ready
-        const { live, ids } = w.known(w.newGame(f.key, f.key, null, null, f.c.level, undefined, undefined, f.told).fighters[0]), { observe: _, ...b } = f.brain;
-        if (!f.brain.others) observe(g, f, X, o);
-        Object.assign(f.brain, b.others ? {} : { live, ids, turns: null });
-        f.told = null;
-      }
-      observe(g, f, X, o);
-    });
+    const { brain } = f, b = f.eye || brain;
+    f.brain = b;
+    if (f.told) {                                          // it's told that it has other gear than it really has. That gear does nothing, so it all looks ready
+      const { live, ids } = w.known(w.newGame(f.key, f.key, null, null, f.c.level, undefined, undefined, f.told).fighters[0]);
+      if (glance) Object.assign(b, { told: true, live, ids }); else { observe(g, f, X, o); Object.assign(b, { live, ids, turns: null }); }
+      f.told = null;
+    }
+    if (glance) witness(g, f, X, o); else observe(g, f, X, o);
+    f.brain = brain;
     let all = 0;
     for (let i = 0; i < ROW; i++) all += X[o + i];
     if (!Number.isFinite(all)) throw Error(`${f.key} sees something that isn't a number, at ${[...X.subarray(o, o + ROW)].findIndex(v => !Number.isFinite(v))}`);
@@ -195,13 +226,14 @@ function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
       for (const l of groups) l.length = 0;
       if (row) row.tick(t);
       each((g, n) => {
-        g.fighters.forEach((f, i) => {
-          const j = per * n + i;
-          if (!row && f.bot < 0) return;
-          if (t || !row || !row.carry(j)) see(g, f, to, start(j));
-          inside(f, () => { f.wakes = f.hp > 0 && !busy(f); });
-        });
-        g.fighters.forEach((f, i) => { if (f.bot >= 0 && f.wakes) groups[f.bot].push(per * n + i); });
+        let looked = !glance;
+        for (let i = 0, j = per * n; i < g.fighters.length; i++, j++) {
+          const f = g.fighters[i];
+          if (!row && f.bot < 0) continue;
+          if (t || !row || !row.carry(j)) { if (!looked) { glance(g); looked = true; } see(g, f, to, start(j)); }
+          const { brain } = f; if (f.eye) f.brain = f.eye; f.wakes = f.hp > 0 && !busy(f); f.brain = brain;
+          if (f.bot >= 0 && f.wakes) groups[f.bot].push(j);
+        }
       });
       if (row && row.last(t)) return;                      // only wanted to know what they see now
       DID.length = 0;
@@ -257,4 +289,4 @@ function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
   const load = (v, floats) => { if (floats.length !== size) throw Error(`these weights are for another list of champions, runes and items: ${floats.length} numbers instead of ${size}`); F.set(floats, at.weights + v * size); for (const f of fighters) if (f && f.bot === v && f.brain.others) for (const o of [f.brain, ...f.brain.others]) o.turns = null; };
   return { L, ROW, size, side, per, many, games, fighters, network, aims, run, at, F, load, see };
 }
-module.exports = Object.assign(play, { open, layout });
+module.exports = Object.assign(play, { open, layout, differs });

@@ -1,6 +1,6 @@
 'use strict';
 // Is everything here still right? For after a change to the game or to these files. Takes a minute or two, needs no training: the networks it uses know nothing.
-//   node check.js page.html eyes.json                   does the faster copy of the game play the same fights? The page's network against the workers', plain JavaScript against WebAssembly,
+//   node check.js page.html eyes.json                   do the faster copies of the game play the same fights, and does sight.js see the same as observe()? The page's network against the workers', plain JavaScript against WebAssembly,
 //                                                       any number that isn't one, does the order of runes, items, places and fighters matter, does anybody break out of a stun before they can have
 //                                                       noticed it. Then all of that again with made-up fights of four
 //   node check.js grown page.html old-run new-run       does the network that has grown decide exactly as before in fights without anything new? Folders of learn.py
@@ -18,9 +18,9 @@ function answers(w, me) {
 const apart = (p, q) => p.length === q.length ? p.reduce((m, v, i) => Math.max(m, Math.abs(v - q[i])), 0) : Infinity;
 const looks = (w, g, me) => { const { NET } = w; me.brain = w.trainedBrain(); w.seed(9); for (let i = 0; i < 4; i++) w.observe(g, me, NET.F, NET.at.x); };       // four times, since it sees things late
 
-// Scripted bots and random presses, all champions, levels and set-ups, in the game as it is and in the copy that fast.js has changed
+// Scripted bots and random presses, all champions, levels and set-ups, in the game as it is and in the copies that fast.js has changed
 function copies(page, many = 200) {
-  const want = 'newGame, step, tryCast, useItem, ORDER, FIGHTS, RUNES, SHARDS, ITEMS, W, H', [slow, quick] = [false, true].map(fast => world(page, { quiet: true, fast, want })), S = require('./setups.js')(slow);
+  const want = 'newGame, step, tryCast, useItem, ORDER, FIGHTS, RUNES, SHARDS, ITEMS, W, H', [slow, ...quick] = [{}, { fast: true }, { faster: true }].map(o => world(page, { quiet: true, want, ...o })), S = require('./setups.js')(slow);
   const fight = (w, n, [a, b, lv, brain, p, q]) => {
     w.seed(n); const g = w.newGame(a, b, brain, brain, lv, undefined, undefined, p, q); let trace = 0;
     for (let i = 1; !g.winner && g.t < 40; i++) {
@@ -31,14 +31,16 @@ function copies(page, many = 200) {
     return [g.t, trace, ...g.fighters.map(f => f.hp)].join();
   };
   let same = 0;
-  for (let n = 0; n < many; n++) { slow.seed(n + 1); const lv = any(slow.FIGHTS), a = any(slow.ORDER), b = any(slow.ORDER), job = [a, b, lv, n % 2 ? 'hard' : null, S.meet(a, lv), S.meet(b, lv)]; same += fight(slow, n, job) === fight(quick, n, job); }
-  say(same === many, `the faster copy of the game plays ${same} of ${many} fights exactly like the page`);
+  for (let n = 0; n < many; n++) { slow.seed(n + 1); const lv = any(slow.FIGHTS), a = any(slow.ORDER), b = any(slow.ORDER), job = [a, b, lv, n % 2 ? 'hard' : null, S.meet(a, lv), S.meet(b, lv)]; const was = fight(slow, n, job); same += quick.every(w => fight(w, n, job) === was); }
+  say(same === many && quick.at(-1).faster, `the faster copies of the game play ${same} of ${many} fights exactly like the page`);
 }
 
 function machinery(page, eyes) {
   const w = play.open(page, eyes, { want: WANT }), S = require('./setups.js')(w), names = inputs(eyes).row, duos = eyes.team > 1, team = duos ? 'four fighters: ' : '';
   if (duos) Object.assign(w, require('./duos.js')(w));
   const make = w.make || (({ lv, all: [p, q] }) => w.newGame(p.key, q.key, 'trained', 'trained', lv, undefined, undefined, p.gear, q.gear)), homes = eyes.lands.map(k => k.split(' ')[0]), one = (lv, bot) => { const key = any(homes.length && Math.random() < .3 ? homes : eyes.who); return { key, gear: S.meet(key, lv), bot }; };      // those with places in the arena come up more often
+  const looked = {}, off_ = w.glance ? play.differs(w, eyes, 250, 60, looked) : 'it can\'t be used';
+  say(!off_, `${team}sight.js sees the same as observe() in ${looked.looks} looks${off_ ? `, no: ${off_}` : ''}`);
   w.seed(5);
 
   // ---- the page's network, the workers' and the one without WebAssembly ----

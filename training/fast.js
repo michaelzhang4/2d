@@ -38,4 +38,57 @@ function sheet(c) {
 ];
 // Goes after everything else: one fighter of each champion, so that all layouts are known before the first fight.
 const ALIKE = 'for (let n = 0; n < 2; n++) for (const k of ORDER) for (const lv of FIGHTS) makeFighter(k, 0, null, lv, undefined, { runes: [], items: [] });';
-module.exports = { FAST, ALIKE };
+
+// The second round, only for playing (play.js): describe.js signs the champions' code as it is after the first one. Four fifths of a step went to the JavaScript engine's own helpers,
+// most of all for effects: an object whose keys come and go is slow to read, to list and to delete from. So every effect gets a place that stays, and fx.$on lists those that are there,
+// in the order in which they came. Reading fx.stun and changing what's in it works as ever, everything else goes through put, into and drop.
+const EFFECTS = code => {
+  const names = new Set([...code.matchAll(/\bfx\.(\w+)/g), ...code.matchAll(/\b(?:give|extend|lend|control)\((?:g, )?[\w.]+, '(\w+)'/g)].map(m => m[1]));
+  for (const m of code.matchAll(/const \{([^{}]*)\} = [\w.]*\bfx;/g)) for (const n of m[1].split(',')) names.add(n.split(':')[0].trim());
+  return `class Effects { constructor() { this.$on = []; ${[...names].filter(n => /^\w+$/.test(n)).map(n => `this.${n} = undefined;`).join(' ')} } }
+const put = (fx, name, e) => { const was = fx[name]; e.$ = name; if (was === undefined) fx.$on.push(e); else fx.$on[fx.$on.indexOf(was)] = e; return fx[name] = e; };
+const drop = (fx, name) => { const was = fx[name]; if (was === undefined) return; fx[name] = undefined; const l = fx.$on; for (let i = l.indexOf(was) + 1; i < l.length; i++) l[i - 1] = l[i]; l.length--; };
+let Remembered, Placed;
+const PLACE = { fx: null, name: '', set is(e) { put(PLACE.fx, PLACE.name, e); } }, into = (fx, name) => { PLACE.fx = fx; PLACE.name = name; return PLACE; };
+const namesOf = fx => fx.$on.map(e => e.$);
+// Math.hypot as V8 works it out for two numbers, to the last digit, but without a call
+const hypot = (x, y) => { x = Math.abs(x); y = Math.abs(y); const m = x > y ? x : y; if (m === 0) return x + y; if (m === Infinity) return m; x /= m; y /= m; return Math.sqrt(x * x + y * y) * m; };
+`;
+};
+const FASTER = [
+  ["const give = (f, name, t, v = 0, fades) => f.fx[name] = { t, v, fade: fades && v / t };", "const give = (f, name, t, v = 0, fades) => put(f.fx, name, { t, v, fade: fades && v / t, $: name });"],
+  ["  for (const k in f.fx) if (k !== 'slow' && k !== 'shield') {\n    const e = f.fx[k];\n    if ((e.t -= dt) <= 0) { delete f.fx[k]; if (e.stats || e.derived) refit(f); if (e.end) e.end(); }\n    else if (e.fade) e.v = e.fade * e.t;\n  }\n",
+   `  const { $on } = f.fx;
+  let over = false;
+  for (let n = 0; n < $on.length; n++) { const e = $on[n]; if (e.t - dt <= 0 && e.$ !== 'slow' && e.$ !== 'shield') { over = true; break; } }
+  if (over) for (const k of namesOf(f.fx)) {               // something ends, and that may change the list
+    const e = f.fx[k]; if (k === 'slow' || k === 'shield' || e === undefined) continue;
+    if ((e.t -= dt) <= 0) { drop(f.fx, k); if (e.stats || e.derived) refit(f); if (e.end) e.end(); }
+    else if (e.fade) e.v = e.fade * e.t;
+  }
+  else for (let n = 0; n < $on.length; n++) { const e = $on[n]; if (e.$ !== 'slow' && e.$ !== 'shield') { e.t -= dt; if (e.fade) e.v = e.fade * e.t; } }
+`],
+  ["fx: {}, slows: []", "fx: new Effects(), slows: []"],
+  // free() for a form that's known already
+  ["const free = (f, i, cd = f.cd[i], cast = f.cast) => {\n  const s = form(f, i);\n", "const free = (f, i, cd = f.cd[i], cast = f.cast) => freed(f, i, form(f, i), cd, cast);\nconst freed = (f, i, s, cd, cast) => {\n"],
+  // room on a sheet for what sight.js works out only once
+  ["  c.lasting = c.skills.map(s => s.lasts ? s : null);\n", "  c.lasting = c.skills.map(s => s.lasts ? s : null); c.seen = null;\n"],
+  ["lent = Object.values(me.fx);", "lent = me.fx.$on.slice();"],
+  ["Object.values(fx).some(e => e.shut)", "fx.$on.some(e => e.shut)"],
+  ["    const fx = {};\n    for (const k in foe.fx) fx[k] = { ...foe.fx[k] };", "    const fx = new Effects();\n    for (const e of foe.fx.$on) put(fx, e.$, { ...e });"],
+  // An object that somebody else is made from gets a layout of its own, and from then on all code that reads fighters is slow. So these two aren't made from the fighter, they only ask him
+  ["Object.assign(Object.create(me.foe), old, { x: b.spot.x, y: b.spot.y })", "new Remembered(me.foe, old, b.spot.x, b.spot.y)"],
+];
+// For all blocks of the page: whoever deletes an effect, sets one without give() or goes through all of them
+const everywhere = code => code
+  .replace(/delete ((?:\w+\.)*fx)\.(\w+)/g, "drop($1, '$2')").replace(/delete ((?:\w+\.)*fx)\[(\w+)\]/g, 'drop($1, $2)')
+  .replace(/((?:\w+\.)+fx)\.(\w+) = (?=[^=])/g, "into($1, '$2').is = ").replace(/((?:\w+\.)+fx)\[(\w+)\] = (?=[^=])/g, 'into($1, $2).is = ')
+  .replace(/for \(const (\w+) in ((?:\w+\.)*fx)\)/g, 'for (const $1 of namesOf($2))').replace(/Object\.values\(((?:\w+\.)*fx)\)/g, '$1.$on.slice()')
+  .replace(/Object\.assign\(Object\.create\(f\), P\)/g, 'new Placed(f, P, P.x, P.y)')
+  .replace(/Math\.hypot\(/g, (m, at, all) => { let depth = 0, commas = 0; for (let i = at + m.length; i < all.length; i++) { const c = all[i]; if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) { if (!depth) break; depth--; } else if (c === ',' && !depth) commas++; } return commas === 1 ? 'hypot(' : m; });
+// After ALIKE, when all fields of a fighter are known: him with some things as they were, or somewhere else, and everything else as it is
+const GHOSTS = `{
+  const like = own => new Function(\`return class { constructor(f, o, x, y) { this.$f = f; \${own.map(k => \`this.\${k} = \${k === 'x' || k === 'y' ? k : 'o.' + k};\`).join(' ')} } \${Object.keys(extras).filter(k => !own.includes(k)).map(k => \`get \${k}() { return this.$f.\${k}; }\`).join(' ')} }\`)();
+  Remembered = like(['t', 'x', 'y', 'vx', 'vy', 'pace', 'hp', 'gone', 'fx', 'hangs', 'sides', 'zone']); Placed = like(['x', 'y', 'r']);
+}`;
+module.exports = { FAST, FASTER, EFFECTS, GHOSTS, everywhere, ALIKE };
