@@ -3739,7 +3739,7 @@ champion('mordekaiser', {
     };
     const stopAt = (z, f) => {                             // whoever dashes out of the circle z stops where his way meets it, even if it's over by then
       const d = f.dash, to = d && (d.to || { x: f.x + d.vx * d.t, y: f.y + d.vy * d.t });
-      if (!d || dist(z, to) < z.r + .001) return;
+      if (!d || d.on || dist(z, to) < z.r + .001) return;     // on: he hangs on to somebody and has no way of his own, within() keeps him inside
       const x = to.x - f.x, y = to.y - f.y, a = x * x + y * y;
       if (!a) return;                                      // he stands still in it, like Yasuo during Last Breath: within() puts him back
       const b = x * (f.x - z.x) + y * (f.y - z.y), k = max(0, (Math.sqrt(max(0, b * b + a * (z.r ** 2 - dist(z, f) ** 2))) - b) / a);      // how much of it is inside
@@ -6250,7 +6250,7 @@ champion('sion', {
         if (d.at || Math.abs(off) < TAU / 4) e.a += clamp(off, -this.turn * dt, this.turn * dt);      // he doesn't turn round for a place he was sent to and has passed
         const v = e.gone <= this.wait ? 0 : Math.min(this.speed, e.first + this.more * Math.floor((e.gone - this.wait) / this.beat + 1e-6)), way = toWall(me, e.a, me.r);
         me.face = e.a; d.vx = Math.cos(e.a) * v; d.vy = Math.sin(e.a) * v;
-        if (v * dt >= way) { e.wall = true; d.t = Math.max(1e-9, way / v); }
+        if (v * dt >= way) { e.wall = true; d.t = Math.max(1e-9, way / (v || 1)); }      // v: 0 at first, and way is 0 as well if he starts right at the edge
       },
       slam(g, me, e) {
         const { c } = e, k = e.v, all = caught(me, { r: this.r, edge: true });
