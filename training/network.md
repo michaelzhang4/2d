@@ -57,7 +57,7 @@ all buttons, all runes and items, all places in the arena. So something new is h
 
 ## Tried, and what came of it
 
-All on 26 December 2026, in pairs with swapped sides. Points are damage plus health, 100 is even.
+In pairs with swapped sides. Points are damage plus health, 100 is even. First 26 December 2026:
 
 | | |
 |---|---|
@@ -68,9 +68,18 @@ All on 26 December 2026, in pairs with swapped sides. Points are damage plus hea
 | never pressing what is unlikely | no difference: 100.7 (+-.8) |
 | every button at .3% or more in practice | blind spots like Yasuo's are gone, but it isn't stronger by that alone |
 | steps three times as big | not faster |
-| champions and buttons keep what's their own | runs since 252 million, no result yet at 266 million |
+| champions and buttons keep what's their own | nothing to see at 302 million yet: without these rows it plays just as well, 100.9 (+-.7) |
 
 From 132 to 252 million, about five hours, it got from 108.7 (+-1.1) to 113.4 (+-.9) points against "hard" and from 61% to 65% (+-1.7) of the fights. Most of that came in the first 40 million, right after the reward had changed.
+
+27 December 2026, all 44 champions:
+
+- **It still gets better, slowly.** The version at 1,233 million decisions wins 54.5% (+-2.5) against the one at 832 million and gets 103.7 (+-1.4) points, 704 fights. In the same 396 match-ups against "hard" it wins 64.5%, the older one 60.2%
+  (4.3 more, +-3.1), with 113.2 points instead of 110.1 (3.1 more, +-1.6). Two versions have to play exactly the same match-ups, or chance is bigger than what's between them.
+- **It has habits, and playing against itself hasn't cured them.** Fights were rewound to half a second before somebody's first ult and played on with other random numbers. The ult came again within a second in 69% (+-4) of the cases at 832 million
+  and in 67% (+-5) at 1,158 million, 240 ults each. The scripted bots do it in 98%. In between were 190 million decisions without the scripted bots and with 40% older versions.
+- **Some moves can't be dodged by reacting.** Irelia's R from 590 away lands after .58 s, and Yone has to start walking within .08 s. But he sees everything .2 to .3 s late, so he has to guess or be on the move already.
+  It hits him in 57% of the cases, the version at 302 million in 78%, and a scripted bot always.
 
 ## Rare but good moves: what others do
 
@@ -79,7 +88,9 @@ From 132 to 252 million, about five hours, it got from 108.7 (+-1.1) to 113.4 (+
 - **But not in every fight.** Honor of Kings, one against one: starting always at a random moment was 15% quicker, but the result won only 40% against one that always started at the beginning [6].
 - **Never let a move die.** In Liar's Poker the chances of six good bids fell to between 1 in 10,000 and 1 in 10 million, so they were hardly ever tried. With a reward for trying things none was lost [7].
   For OpenAI .01 was the best size of that reward, with .1 what the bots did was too random [1].
-- **Next here:** some of the practice fights start in the middle of such moments, like a shadow of Zed's that's just out or an ult that's on its way. First it's measured which moments cost the most points.
+- **Make habits cost something.** AlphaStar, for StarCraft, also practised against versions whose only job was to beat the current one. Whatever it always did, they learned to punish [8].
+- **Next here:** such a rival, a copy that only learns to beat the current version, and is one of the opponents after that. The other idea, not built either: some of the practice fights start in the middle of rare moments,
+  like a shadow of Zed's that's just out or an ult that's on its way.
 
 ## Runes, items and buttons have a description
 
@@ -156,4 +167,4 @@ with the network, so this also works when the network itself has got a new part 
 
 [1] OpenAI Five: arxiv.org/abs/1912.06680 (surgery: 3.3, 4.2, appendix B. The same layers for allied and enemy heroes: appendix H). [2] Honor of Kings, 40 heroes, the state asks and the units answer to
 find the target: arxiv.org/abs/2011.12692. [3] A card game, arxiv.org/abs/2407.05879: for known cards descriptions and names are equally good (68%), for unknown ones it's 43% against 24%. [4] arxiv.org/abs/2101.08001. [5] Gran Turismo Sophy, Nature 602, 2022:
-cs.utexas.edu/~pstone/Papers/bib2html-links/nature22.pdf. [6] arxiv.org/abs/1912.09729. [7] arxiv.org/abs/2612.09196
+cs.utexas.edu/~pstone/Papers/bib2html-links/nature22.pdf. [6] arxiv.org/abs/1912.09729. [7] arxiv.org/abs/2612.09196. [8] AlphaStar, Nature 575, 2019: doi.org/10.1038/s41586-019-1724-z
