@@ -13,9 +13,10 @@ const ORDER = Object.keys(CHAMPS);                         // everyone, in the o
 const TRAINED = [];                                        // the champions the network knows, in its own order
 const trainedFor = (key, foe) => TRAINED.includes(key) && TRAINED.includes(foe);         // is there a trained bot for this champion against that one?
 
-// Adds a champion. Every one after the first seven is a single call of this: a row of BASE, one of SKILLS, a kit as in CHAMPS and an entry of BRAINS.
-function champion(key, { base, order, kit, brain }) {
-  BASE[key] = base; SKILLS[key] = order; CHAMPS[key] = kit; BRAINS[key] = brain;
+// Adds a champion. Every one after the first seven is a single call of this: a row of BASE, one of SKILLS, a kit as in CHAMPS, an entry of BRAINS, and looks for what's drawn on the ground or in the air.
+const LOOKS = {};
+function champion(key, { base, order, kit, brain, looks }) {
+  BASE[key] = base; SKILLS[key] = order; CHAMPS[key] = kit; BRAINS[key] = brain; Object.assign(LOOKS, looks);
   if (!ORDER.includes(key)) ORDER.push(key);
 }
 

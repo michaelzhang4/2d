@@ -1998,9 +1998,10 @@ const ORDER = Object.keys(CHAMPS);                         // everyone, in the o
 const TRAINED = ['ezreal', 'zed', 'fiora', 'darius', 'yasuo', 'camille', 'jax', 'aatrox', 'ambessa', 'garen', 'irelia', 'jayce', 'mordekaiser', 'olaf', 'renekton', 'rengar', 'sett', 'yone'];                                        // the champions the network knows, in its own order
 const trainedFor = (key, foe) => TRAINED.includes(key) && TRAINED.includes(foe);         // is there a trained bot for this champion against that one?
 
-// Adds a champion. Every one after the first seven is a single call of this: a row of BASE, one of SKILLS, a kit as in CHAMPS and an entry of BRAINS.
-function champion(key, { base, order, kit, brain }) {
-  BASE[key] = base; SKILLS[key] = order; CHAMPS[key] = kit; BRAINS[key] = brain;
+// Adds a champion. Every one after the first seven is a single call of this: a row of BASE, one of SKILLS, a kit as in CHAMPS, an entry of BRAINS, and looks for what's drawn on the ground or in the air.
+const LOOKS = {};
+function champion(key, { base, order, kit, brain, looks }) {
+  BASE[key] = base; SKILLS[key] = order; CHAMPS[key] = kit; BRAINS[key] = brain; Object.assign(LOOKS, looks);
   if (!ORDER.includes(key)) ORDER.push(key);
 }
 
@@ -4926,11 +4927,17 @@ const write = (text, x, y, font, color, align = 'center', fit) => {      // fit:
 };
 
 const SWORD = [['M12 14 44 8']];                           // for champions that don't bring a weapon of their own
-const LOOKS = {                                            // what flies about or lies on the ground, drawn the same way as weapons
+Object.assign(LOOKS, {                                     // what flies about or lies on the ground, drawn the same way as weapons. A function draws it itself, from its middle, in the arena's units
   axe: [['M-16 8.5 12-6.5', 4], [[8.5, -4.5, 9.5, -2.1, 1], 1.5, '#dfe6ee']],
   bola: [['M-14 0H14', 2.5], [[-14, 0, 6], 1.5, '#eef2f6'], [[14, 0, 6], 1.5, '#eef2f6']],
   blade: [['M-15 0-4-6 17 0-4 6Z', 2, '#eef2f6']],
   dot: [[[0, 0, 9], 4, '#eef2f6']],
+});
+const drawOwn = (o, color) => {                            // is there a function for it? Then that has drawn it
+  const { look } = o, { x, y } = spot(o);
+  if (typeof LOOKS[look] !== 'function') return false;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(heading(0)); ctx.scale(1 / PX, 1 / PX); ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = ctx.fillStyle = color; LOOKS[look](ctx, o, g); ctx.restore();
+  return true;
 };
 function strokes(c, list, tint) {
   c.lineCap = 'round';
@@ -5110,7 +5117,7 @@ function drawZone(at, r, color, left) {
 // What lies on the ground: a place where something will go off, a line that hurts whoever crosses it, or a thing. How long it stays: the thick line gets shorter.
 function drawThing(o) {
   const { owner, look, a: turn, way: a = turn, t, T, r, path, go } = o, { x, y } = spot(o), color = TEAM[owner.side], tied = { body: owner, chains: owner.foe }[look];
-  if (look === 'blade' && t > owner.c.skills[2].time) return;                      // Irelia's, still in the air
+  if (drawOwn(o, color) || (look === 'blade' && t > owner.c.skills[2].time)) return;   // Irelia's, still in the air
   if (o.s && (go ? !path : path && !o.by)) drawShape(o.s, o, a, color, go ? 1 - t / T : 0);             // with a path and nobody's cast it's for its owner, all around the line
   ctx.save();
   ctx.strokeStyle = color; ctx.lineCap = ctx.lineJoin = 'round';
@@ -5155,6 +5162,7 @@ function drawDash(f) {
 }
 
 function drawShot(shot) {
+  if (drawOwn(shot, TEAM[shot.owner.side])) return;
   const s = px(shot);
   ctx.save();
   ctx.translate(s.x, s.y);
