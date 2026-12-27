@@ -413,7 +413,7 @@ const admits = (ghost, foe) => bodies(foe).some(by => lets(ghost, by));     // a
 const hittable = (f, at) => f.hp > 0 && (!f.fx.ghost || lets(f.fx.ghost, at));         // could something from there touch them?
 const canTarget = f => f.hp > 0 && (!f.fx.ghost || admits(f.fx.ghost, f.foe));
 const barred = (f, by = f.foe) => f.hp > 0 && !!f.fx.ghost && !!f.fx.ghost.den && !lets(f.fx.ghost, by);      // would that one only have to go in there to touch them?
-const canSee = f => !(f.unseen > 0) || !!f.fx.revealed;    // does the enemy see them? f.unseen: for how many seconds they've been out of sight, counted by the engine after hide(), by themselves for anything else
+const canSee = f => !(f.unseen > 0) || (!!f.fx.revealed && !f.foe.fx.nearsight);    // does the enemy see them? f.unseen: for how many seconds they've been out of sight, counted by the engine after hide(), by themselves for anything else
 const inSight = f => canTarget(f) && canSee(f);            // can the enemy attack them or cast something at them? What's aimed at a place hits them all the same
 const lastSeen = f => canSee(f) ? f : f.at;                // where they are, as far as the enemy knows
 
@@ -423,9 +423,11 @@ const lastSeen = f => canSee(f) ? f : f.at;                // where they are, as
    unarmed: can't start an attack     blind: their attacks miss     immune: nothing holds or slows them     stuck: can't walk     slow, haste: move speed     quick, numb: attack speed, up and down
    ghost: can't be touched. With a `den`, a circle { x, y, r }, only from outside of it: that stops hits, holds and shots, but not what's already on them. With v 1 that too, see stasis()     stealth: nobody sees them and nobody bumps into them, from hide(). Their kit ends it when they give themselves away     parry: blocks everything     shield: soaks v damage     bleed: v stacks
    drift: walks through people     evade: dodges attacks and skills with on-hit effects, v of them so far
+   nearsight: they don't know what's further than v from them. Whoever is the reason hides there, see darken()
    shred, bare: the share v of their armor, of their magic resist is gone for now     revealed: true sight, the enemy sees them even while they hide
    zombie: dead, but still fighting, v: for how many seconds if nothing heals them. If they take the enemy along it's a draw, see fall()
    doom: dead as soon as less than the share v of their maximum health is left, from doom(). The ui block draws a line there on their health bar
+   scent: the enemy knows where they are even while they hide, but still can't attack them or cast anything at them
    flux, mark, might, cripple, blade, storm, keen, weak and more each belong to one champion, see the roster
    What else can be on an effect:   end(): happens when its time is up     stats: what it adds to the sheet, see lend()
      r, by: when its time is up, the cast `by` hits everyone that close to them. The bots step out of it */
@@ -466,7 +468,7 @@ function slowest(slows) {
   for (const s of slows) { if (s.v > top.v) top = s; if (s.mixes) { n++; left *= 1 - s.v; } }
   return n > 1 && 1 - left > top.v ? { ...top, v: 1 - left } : top;
 }
-const cleanse = f => { for (const k of [...HOLDS, 'hush', 'slow', 'numb', 'blind']) delete f.fx[k]; f.slows = []; if (f.dash && f.dash.push) f.dash = null; };      // a pull goes on, though, but a push doesn't
+const cleanse = f => { for (const k of [...HOLDS, 'hush', 'slow', 'numb', 'blind', 'nearsight']) delete f.fx[k]; f.slows = []; if (f.dash && f.dash.push) f.dash = null; };      // a pull goes on, though, but a push doesn't
 
 // Takes off every effect that isn't in `mine`, without its end(), and the slows. The shields too, unless 'shield' is in there.
 function dispel(f, mine = []) {
@@ -481,6 +483,7 @@ const stasis = (f, t, end) => { give(f, 'pin', t); give(f, 'ghost', t, 1).end = 
 // Every hold and slow there is: stun, air, pin, root, fear, hush, slow or blind. Returns whether it took.
 // hit: what it came with, so that gear can tell which cast it belongs to. hit.me: whose it is, for those who have a double. fades: a slow that wears off gradually.
 function control(g, f, name, t, v = 0, hit = {}, fades) {
+  if (name === 'nearsight') return darken(g, f, t, v, hit);
   if (resists(g, f, name !== 'slow' && name !== 'hush' && name !== 'blind', hit.sure, hit.from || hit.me) || immune(f, name)) return false;
   if (name !== 'air' && name !== 'pin') t = shorter(f, t);
   if (name === 'slow') {                                                         // slows don't add up: the strongest counts while it lasts
@@ -510,6 +513,15 @@ function hook(g, f, me, s, hit) {
   } });
 }
 
+// Nearsighted for t seconds: they see v far and no further, not even with true sight. A parry doesn't stop that and tenacity doesn't shorten it. It neither holds nor slows, so gear isn't told.
+// Who's too far away hides by themselves, in tick():   me.unseen = dark && dist(me, foe) > dark.v ? me.unseen + dt : 0
+function darken(g, f, t, v, { me = f.foe, sure, from = me }) {
+  if (g.winner || immune(f, 'nearsight') || !(sure || hittable(f, from))) return false;
+  give(f, 'nearsight', t, v);
+  f.struck = f.fought = me.fought = g.t;
+  return true;
+}
+
 // Pushed so far in the direction a, up in the air the whole way. slam(): something stopped them before that, see pushed(). Returns whether it took.
 function shove(g, f, a, far, speed, hit, slam) {
   const { way, stopped } = pushed(f, a, far), T = way / speed;
@@ -529,14 +541,15 @@ const say = (g, f, text, color = '#fff', size = 16) =>
    cast: one object for each attack or cast, shared by everything it hits with     crit: what a critical strike multiplied it by, over 1 if it was one
    share: how much of the on-hit effects it brings     lit: it used up a full charge, see charge()     gear: it's from an item or a rune
    pure: how much of it is true damage. That part comes first, as a hit of its own     split: how much of a Spellblade on it is magic damage     dodged: it never happened, see dodge()     missed: nor did this, I was blind when the attack went out
+   leaves: so much health they keep, whatever it does. It never kills
    basic, spell: counts as damage from an attack, from an ability. Some hits are both, burns and most procs neither
    area: ability damage that hits everyone in a place     steal: life steal works on it although it isn't basic, or with false doesn't although it is     final: nothing raises it any more
    sure: reaches them even while they've vanished     from: a place it comes from, if that isn't where `me` stands: for what fights by itself, like a trap, or was on them before     was: their health before it     raw, dmg: before and after armor     lost: how much health it took, without what a shield did
    Only gear asks for these     each: damage over time that counts again and again, not once for the whole cast     innate: from a passive that no skill set off
      rides: only comes along with an attack     leap: an attack that's a leap     blast: extra damage that isn't a hit of its own, although it's basic or spell damage too
-     counts: neither basic nor spell, but not extra damage either
+     counts: neither basic nor spell, but not extra damage either     ult: is it an ultimate's damage? If a skill doesn't say so with `ult`, it's what R deals
    dooms: an execution. It takes all the health they have left, and no shield stops it */
-const by = (c, type = c.s.type || 'physical') => ({ how: c.s.burns ? 'burn' : 'skill', each: c.s.burns === 'each', type, s: c.s, i: c.i, cast: c, share: c.s.onHit, basic: !!c.s.onHit, spell: c.s.spell !== false, area: !!c.s.area });      // a hit by the cast c
+const by = (c, type = c.s.type || 'physical') => ({ how: c.s.burns ? 'burn' : 'skill', each: c.s.burns === 'each', type, s: c.s, i: c.i, cast: c, share: c.s.onHit, basic: !!c.s.onHit, spell: c.s.spell !== false, area: !!c.s.area, ult: c.s.ult });      // a hit by the cast c
 
 // The share that armor or magic resist lets through. True damage ignores both.
 function through(f, { c, fx }, { type, crit }) {
@@ -564,7 +577,7 @@ function hurt(g, f, me, dmg, hit) {                        // returns whether it
   if (g.winner || f.hp <= 0 || (f.fx.ghost && (!hit.sure || f.fx.ghost.v) && !lets(f.fx.ghost, hit.from || me)) || f.fx.parry) return false;
   if (hit.lit) tell(me, 'energized', g, f, hit);
   tell(me, 'before', g, f, hit);
-  if (g.winner) return false;                              // that was already enough
+  if (g.winner || f.fell === g.t) return false;            // that was already enough
   if (!hit.final) dmg *= 1 + total(me, 'amp', g, f, hit);
   if (me.real) dmg *= me.share;                            // a double
   if (f.fx.mark && hit.type !== 'true') f.fx.mark.v += dmg;     // Death Mark counts what was dealt before armor
@@ -581,13 +594,14 @@ function hurt(g, f, me, dmg, hit) {                        // returns whether it
   for (const s of f.shields) if (!s.only || s.only === hit.type) { const rest = Math.max(0, left - s.v); s.v -= left - rest; left = rest; }
   if (f.shields.length) pool(f);
   hit.was = f.hp;
-  f.hp = hit.dooms ? 0 : Math.max(0, f.hp - left);
+  const low = f.c.low ? f.c.low(f) : 0;                    // somebody with a second health bar loses the first one, and no more than that. Then it's up to fatal()
+  f.hp = hit.dooms ? low : Math.max(low, Math.min(f.hp, hit.leaves || 0), f.hp - left);
   hit.lost = hit.was - f.hp;
   if (left) f.struck = g.t;
   if (!burn) f.flash = .1;
   say(g, f, Math.round(hit.dmg), burn ? '#ff9a8a' : left ? '#fff' : '#93a4b8', burn ? 12 : hit.dmg >= 120 ? 24 : 16);
   if (!f.hp && f.real) fade(g, f);
-  else if (f.hp || !fall(g, f, me, hit)) {
+  else if (f.hp > low || !fall(g, f, me, hit)) {
     const back = hit.dmg * (me.c.vamp + (hit.steal ?? hit.basic ? me.c.steal : 0));
     if (back) heal(g, me, back, 0);
     tell(me, 'dealt', g, f, hit);
@@ -646,7 +660,7 @@ function land(g, me, foe, dmg, hit) {
   if (hit.missed) return dodge(g, foe, me, hit);           // comes before anything they could do about it
   if (hit.share && foe.fx.parry) tell(me, 'parried', g, foe, hit);
   if (resists(g, foe, false, hit.sure, hit.from || me)) return false;
-  if (hit.basic && foe.fx.evade) return dodge(g, foe, me, hit);
+  if (hit.basic && foe.fx.evade && !hit.certain) return dodge(g, foe, me, hit);
   if (hit.how === 'skill' && hit.share) charge(me, hit);
   if (hit.s && hit.s.onAttack) tell(me, 'swing', g, foe, hit);
   const { pure = 0 } = hit, real = pure && { ...hit, type: 'true', pure: 0, share: 0, lit: false };
@@ -975,7 +989,7 @@ function build(key, level = 9, order = SKILLS[key], plus) {
     r: b.body || BODY, feet: b.feet, speed: b.speed, range: b.range + (b.body || BODY) + BODY, windup: b.windup, drag: b.drag || 1, pierce: 0, mpierce: 0,
     ...CHAMPS[key]({ level, up, even, ad, bonus, ap, armor, quick, plus: x, form: x.form, rank, atQ: at('Q'), atW: at('W'), atE: at('E'), atR: at('R'), adOf: me => me.c.ad }),      // atQ(1, 2, 3, 4, 5) is the one for Q's rank
   };
-  [...c.skills, ...(c.also || [])].forEach((s, n) => { const i = n % 4; s.rank = s.rank || rank('QWER'[i]); if (!s.fixed) s.cd *= 100 / (100 + Math.min(500, x.ah + (i < 3 ? x.bh : x.uh))); });
+  [...c.skills, ...(c.also || [])].forEach((s, n) => { const i = n % 4; s.rank = s.rank || rank('QWER'[i]); if (!s.fixed) s.cd *= 100 / (100 + Math.min(500, x.ah + (i < 3 || s.ult === false ? x.bh : x.uh))); });
   return plus ? c : built[id] = c;
 }
 
@@ -988,11 +1002,14 @@ function build(key, level = 9, order = SKILLS[key], plus) {
    skill.now(me): what the key does instead right now, if anything     skill.rank: 1 if it doesn't take a skill point
      (.of: it belongs to the skill in that slot, whatever key it's on right now. So that one's rank counts, and that one's cooldown, which it starts, unless it's .again)
      (.again: usable during the cooldown   .mid: usable during a dash, or a function of me that says during which   .amid: usable during the cast of the skill in that slot, with true during any other)
+     (.held: the ui block presses it by itself as long as the key is down that started this, or a finger on its button     .lifts: as soon as it isn't any more, where the cursor is or the finger was dragged to.
+      With a number only if it had been down for that many seconds: after a shorter tap it goes on, and the next press ends it)
    skill.moves: a dash or a blink, not possible with a root     skill.silent: works while silenced     skill.frees: works whatever holds them
    skill.shut: no item works during its cast     skill.open: bots go on thinking during its cast, see step in BRAINS
    skill.needs(foe): only usable then     skill.fixed: haste doesn't shorten its cooldown
    skill.onHit: the share of on-hit effects it sets off, which also makes it basic damage     skill.onAttack: sets off what happens on an attack too
    skill.spell: false if it isn't ability damage     skill.burns: it's damage over time. 'each' if every one of its hits counts for gear     skill.area: hits everyone in a place     skill.resets: the next attack can start at once
+   skill.ult: true if it's an ultimate although it isn't on R, or false for an R that isn't one. Its damage and its cooldown go by that     skill.lit(me): a color for the frame of its key, or nothing, for example while that's the stance they're in
    skill.range, w, r, arc and more: the place it hits, see shapes     skill.runs: a line that starts somewhere else, see bolt()     skill.adds: what it adds to every attack or every few, for gear
    skill.flees: gets its owner out of harm's way, the bots plan for it     skill.label: what its button says, if that isn't its name     skill.tint: the color its button lights up in     skill.whole: a skill of its own, so what one reads about the key is this     skill.opens: the skills that Q, W and E have after it. For the menus, and for whoever presses both a touch early
    skill.delay: it hits so many seconds after its cast is over. Bots aim by it     skill.eager: pressed again too early it's remembered, too
@@ -1007,6 +1024,7 @@ function build(key, level = 9, order = SKILLS[key], plus) {
    An R can be taken by Sylas, who gets it from this kit, made for him: with his level, ranks and stats, and with `thief`. What it needs besides the skill itself:
      brings: ['tick', ...]: hooks of the kit that belong to it, they run for him too     during: an effect on him, or a function: it's at work, so its passive part goes on, see knows()
      always: { armor }: stats that come from its passive part     uses: how often he can press it, if not once     turns: 0 or 1: the form in which he has the Q, W and E of this kit as well
+     line(me): whoever has less than that share of their health can be finished with it, or 0 if there's no way right now. The ui block draws it on their health bar, as for doom()
    The kit also gets armor: all they have on their sheet, and adOf(me): all the attack damage somebody has right now, or what counts for it if it's a thief. For numbers that are worked out later than the kit
    weapon: how the ui block draws it, strokes of [shape, width, fill]. A shape is an SVG path, a circle [x, y, radius] or a part of one [x, y, radius, from, to],
      next to a body of radius 20 at 0,0 that faces right
@@ -1014,17 +1032,19 @@ function build(key, level = 9, order = SKILLS[key], plus) {
      start(g, me, foe, d): an attack is about to begin, d away. For an unusual one -> { T: seconds until it lands, beat: until the next one, far: how far away
        they may be by then }, or true if I've done something else instead, for example launch() it to land later,
      swing(g, me, foe) when an attack goes out -> { more, flat: damage that no critical strike multiplies, type: if it isn't physical, flies: how fast, 0 if it's there at once, then, crit: 1 if it's not up to chance, spell,
-       pure: share of true damage, sure: it lands wherever they are, even: `then` happens even if they dodge },
+       pure: share of true damage, sure: it lands wherever they are, certain: nobody can dodge it, even: `then` happens even if they dodge, with 2 also if they parry },
      landed(g, me, foe, hit) when an attack or skill hits, dodged(g, me, foe, hit) when they dodged it, dealt(g, me, foe, hit) after any damage, that from gear too,
      taken(g, me, foe, hit): the same for damage that I took, mend(me, stolen): share by which heals on me are stronger, stolen: it's life steal or omnivamp, less(g, me, foe, hit): share of a hit I don't take, far(me): how much further than usual my next attack reaches,
      leaps(me): how far I could leap with an attack right now, up to the edge of the enemy, or 0. The ui block draws it as a circle around me,
      loud(g, me): I pressed an item that gives away whoever hides,     impair(g, me, foe, name, t, hit): I held or slowed them, or anything else that goes through control(),
      fatal(g, me, foe, hit): I have no health left. True if I go on, with some of it back, see fall()     rises(me): how much would that be right now? For the bots,
      again(g, me, foe, hit): what a second round of on-hit effects does
-   A kit can also say: pierce, mpierce: share of armor and of magic resist they ignore     also: the Q, W and E of the other form, for the menus. The kit gets which form it is
+     low(me): how much health a hit has to leave me, whatever it is: that's my second health bar. With no more than that I fall, see fatal(). me.fell = g.t in there: the hit whose extra damage did it is over, too
+     health(me): my health bars from top to bottom, [how much, of how much, color, name] each, if I have two. The upper one is lost first, so shields and the line of `doom` are on that
+   A kit can also say: when: what the menu says before the skills in `also`, if they don't come after R     pierce, mpierce: share of armor and of magic resist they ignore     also: the Q, W and E of the other form, for the menus. The kit gets which form it is
      recalls: true if every key has a press of its own that waits when it came too early, not just the last one, and they still do when another skill goes off. The oldest one that's possible is next
      marks(foe): dots under the enemy's health for what I've put on them, [how many, of how many, color] or nothing     pips(me): the same for what I have. All of them light up the weapon, unless there's a fourth one, true
-     auras: rings around me while I have an effect, as in AURAS     brands: the same around the enemy, as in MARKS */
+     auras: rings around me while I have an effect, as in AURAS     brands: the same around the enemy, as in MARKS. With a number in the third place, how many of it there can be: they're counted */
 const CHAMPS = {
   ezreal: ({ ad, bonus, ap, atQ, atW, atE, atR }) => ({
     name: 'Ezreal', color: '#ffd166', ranged: 2000,        // ranged: how fast basic attacks fly
@@ -1761,9 +1781,9 @@ const luck = f => f.c.crit && Math.random() < f.c.crit ? f.c.crits : 1;
 // The hit of an attack that goes out. aimed() asks the champion what's special about it, and answers with what it does to whoever it reaches.
 const blow = marks => ({ how: 'attack', type: 'physical', cast: {}, share: 1, basic: true, ...marks });
 function aimed(g, f, foe, hit) {
-  const { more = 0, flat = 0, type = hit.type, flies = f.c.ranged, then, even, spell = false, pure = 0, split = 0, sure, crit = luck(f) } = f.c.swing && f.c.swing(g, f, foe) || {};
-  Object.assign(hit, { type, flies, spell, pure, split, sure, crit });
-  return t => { if ((land(g, f, t, (f.c.ad + more) * crit + flat, hit) || (even && hit.dodged)) && then) then(t, hit); };
+  const { more = 0, flat = 0, type = hit.type, flies = f.c.ranged, then, even, spell = false, pure = 0, split = 0, sure, certain, crit = luck(f) } = f.c.swing && f.c.swing(g, f, foe) || {};
+  Object.assign(hit, { type, flies, spell, pure, split, sure, certain, crit });
+  return t => { if ((land(g, f, t, (f.c.ad + more) * crit + flat, hit) || (even && (hit.dodged || (even > 1 && t.fx.parry)))) && then) then(t, hit); };
 }
 const sent = (g, f, foe, hit) => { if (f.fx.blind) hit.missed = true; charge(f, hit); tell(f, 'swing', g, foe, hit); f.swing = .2; };
 
@@ -1788,7 +1808,7 @@ function followOrder(g, f, dt) {
   const o = f.order, foe = f.foe, d = dist(f, foe), vis = inSight(foe) && (!foe.fx.ghost || touches(f, foe)), far = reach(f);
   let target = null, goal = null;
   if (o.type === 'move') goal = o;
-  else if (o.type === 'attack') { if (vis) target = foe; else if (barred(foe, f)) goal = foe; else f.order = canSee(foe) ? { type: 'idle' } : { type: 'move', x: foe.at.x, y: foe.at.y }; }      // go and look for them
+  else if (o.type === 'attack') { if (vis) target = foe; else if (barred(foe, f) || foe.fx.scent) goal = foe; else f.order = canSee(foe) ? { type: 'idle' } : { type: 'move', x: foe.at.x, y: foe.at.y }; }      // go and look for them
   else if (o.type === 'amove') { if (vis && d < Math.max(far, 490)) target = foe; else goal = o; }
   else if (o.type === 'idle') { if (vis && d <= far && !f.fx.stealth) target = foe; }
   else if (o.type === 'cast') {
@@ -1890,7 +1910,7 @@ function updateFighter(g, f, dt) {
   if (g.zones.length) confine(g, f);
   f.vx = (f.x - x) / dt;
   f.vy = (f.y - y) / dt;
-  if (canSee(f)) { f.at.x = f.x; f.at.y = f.y; }
+  if (canSee(f) || f.fx.scent) { f.at.x = f.x; f.at.y = f.y; }
 }
 
 // ---- game ----
@@ -2147,6 +2167,7 @@ function recall(g, me) {
     for (const k in foe.fx) fx[k] = { ...foe.fx[k] };
     past.push({ t: g.t, f: foe, x: foe.x, y: foe.y, vx: foe.vx, vy: foe.vy, pace: speedOf(foe), hp: foe.hp, gone: !inSight(foe) && !barred(foe, me) && !(amount(foe, 'ghost') && foe.fx.ghost.t < lv.react + .4), barred: barred(foe, me), fx, hangs: !!foe.dash && !!foe.dash.hangs, sides: foe.trial > 0 ? foe.vitals.map(v => v.a) : [], zone: g.zones.length && g.zones.find(z => shuts(z, me)) });
     me.brain.look = g.t + .03;
+    if (foe.legs) past.at(-1).legs = foe.legs.map(l => ({ ...l }));
   }
   while (past.length > 1 && past[1].t <= g.t - lv.react) past.shift();
   return past[0];
@@ -2163,7 +2184,7 @@ function guess({ me, d, ready, aim, use }, slots = [0]) {
 function think(g, me) {
   const b = me.brain, lv = b.lv, old = recall(g, me), late = g.t - old.t, vis = !old.gone;
   dealWith(me, old.f, old.t);
-  if (vis) { b.last = old; b.ago = late; b.seek = null; }  // how they were when last seen, and how long before that moment
+  if (vis || old.fx.scent) { b.last = old; b.ago = late; b.seek = null; }  // how they were when last seen, and how long before that moment
   const back = amount(old, 'ghost') ? old.fx.ghost.t - late : 0;       // in how many seconds they're out of stasis. Shortly before that is the time to get next to them, and to cast what lands then
   if (vis || canSee(me.foe)) b.saw = g.t;                  // someone who just can't be touched isn't hidden
   const held = helpless(me), going = me.cast && me.cast.s.open;
@@ -2175,7 +2196,7 @@ function think(g, me) {
   const { last, ago } = b, v = walked(last) && !HOLDS.some(h => h !== 'fear' && last.fx[h]) ? 1 : 0;      // guess where they've got to since, but don't extrapolate a dash, a blink or a pull
   b.spot = { ...inArena(last.x + last.vx * v * ago, last.y + last.vy * v * ago, me.foe.r), vx: last.vx * v, vy: last.vy * v };
   const gone = g.t - b.saw;                                // for how long they've been hidden
-  if (gone && dist(me, b.seek || b.spot) < (me.c.ranged ? 500 : me.r + me.foe.r + 20)) {                                  // nobody there: look around that place
+  if (gone && !old.fx.scent && dist(me, b.seek || b.spot) < (me.c.ranged ? 500 : me.r + me.foe.r + 20)) {                                  // nobody there: look around that place
     const a = Math.random() * TAU, far = rnd(150, 450);
     b.seek = { ...inArena(b.spot.x + Math.cos(a) * far, b.spot.y + Math.sin(a) * far, me.foe.r), vx: 0, vy: 0 };
   }
@@ -2236,6 +2257,7 @@ function think(g, me) {
   if (gone > 1 && g.t >= b.castAt && !me.cast && (typeof plan.guess === 'function' ? plan.guess(k) : guess(k, plan.guess))) { b.castAt = g.t + lv.pace * rnd(.7, 1.4); return; }
   const hits = !me.cast && !dim && !old.barred && k.d <= k.reach && me.atkCd <= .03, at = edge && !hits ? edge : vis && (me.cast || !wary) && plan.footwork && plan.footwork(k);
   if (at) me.order = { type: 'move', ...at };
+  else if (lv.edges && foe.legs && !hits && vis && (me.cast || !wary) && legSpot(k, undefined, want)) me.order = { type: 'move', ...legSpot(k, undefined, want) };
   else if (me.cast) walk(me, steer(g, me, want, threats));
   else if (vis && !wary && !dim && !(back > 0) && (!want || hits)) me.order = { type: 'attack' };
   else walk(me, steer(g, me, want, threats));
@@ -2267,6 +2289,24 @@ function vitalSpot(k, far) {
   }
   const round = !far && turn(open.a, here) > 1.6 ? [here + 1.5, here - 1.5].filter(fits).sort((p, q) => turn(p, open.a) - turn(q, open.a))[0] : undefined;      // not through them
   return by(round ?? open.a);
+}
+
+// Urgot's legs: fighter.legs = [{ a: the middle of what it covers, wait: seconds until it can fire }]. Each covers the same part of the way round him, and they stay where they are when he turns.
+// As him: where to go so that one that's ready points at the enemy. As his enemy: so that one does that has nothing left. The nearest such place, `far` from the other one. If it's like that already it's
+// the one `want` away in the same direction, or null without `want`: whoever walks sideways there is out of it again a moment later, comes back, and trembles.
+function legSpot({ me, foe, d, reach: near }, far = Math.min(d, near - 20), want = 0) {
+  const { spot } = me.brain, legs = me.legs || foe.legs, half = TAU / legs.length / 2, here = me.legs ? angle(me, spot) : angle(spot, me);
+  if (!me.legs && d > me.foe.c.passive.near) return null;
+  const all = legs.filter(l => me.legs ? l.wait < .3 : l.wait > 1).map(l => Math.atan2(Math.sin(l.a - here), Math.cos(l.a - here)));                      // how far round, and which way
+  const to = (a, far) => { const way = me.legs ? -far : far, p = { x: spot.x + Math.cos(a) * way, y: spot.y + Math.sin(a) * way }, at = room(me, p.x, p.y); return dist(p, at) < 30 ? at : null; };
+  const on = all.find(b => Math.abs(b) < half);
+  if (on !== undefined) { const a = here + clamp(on, -.25, .25); return want ? to(a, want) || to(a, d) : null; }
+  const long = b => Math.abs(b) - (Math.sign(b) === me.brain.round ? .6 : 0);             // rather on the way round they've begun, or somebody on the far side of the last leg would turn back again and again
+  for (const b of all.flatMap(b => [b, b - Math.sign(b) * TAU]).map(b => b - Math.sign(b) * (half - .2)).sort((p, q) => long(p) - long(q))) {   // a bit inside of it, or they'd be out of it again at once
+    const at = to(here + b, far) && to(here + clamp(b, -1, 1), far);                       // round them, not through them, and only if there's room for him in the end
+    if (at) { me.brain.round = Math.sign(b); return at; }
+  }
+  return null;
 }
 
 // The edge of the arena that Camille gets to them from soonest, as a place to aim Hookshot at. Null if none does.
@@ -3327,7 +3367,7 @@ champion('irelia', {
     const dance = { name: 'Defiant Dance', cd: atW(20, 18, 16, 14, 12), cost: atW(70, 75, 80, 85, 90), cast: 1.5 + swipe, open: true, shut: true, lasts: me => !!me.cast && me.cast.i === 1, aim: 'line', area: true,
       range: 830, w: 120, own: 235,                        // League's 895 and 300 count to the middle of a body
       time: 1.5, full: .75, after: .5, less: even(.4, .7) + .0008 * ap, soft: even(.2, .35) + .0004 * ap, least: atW(10, 20, 30, 40, 50) + .4 * ad + .5 * ap, dmg: atW(30, 60, 90, 120, 150) + 1.2 * ad + 1.5 * ap,
-      desc: 'Stand still for up to {time}s and take {less%} less physical and {soft%} less magic damage. Nothing stops it. Press again to swipe around you and at the cursor for {least} damage, up to {dmg} after {full}s.',
+      desc: 'Stand still for up to {time}s and take {less%} less physical and {soft%} less magic damage. Nothing stops it. Let go of the key or press it again to swipe around you and at the cursor for {least} damage, up to {dmg} after {full}s.',
       now: me => me.cast && me.cast.i === 1 && me.cast.t > swipe && letGo,
       power(me) { return this.least + (this.dmg - this.least) * amount(me, 'dance'); },
       begin(g, me) { give(me, 'dance', this.time + this.after); },
@@ -3335,7 +3375,7 @@ champion('irelia', {
         show(g, 'flash', .25, { x: me.x, y: me.y, a: c.a, s: this, side: me.side });
         for (const foe of caught(me, this, me, c.a)) land(g, me, foe, this.power(me), by(c));
       } };
-    const letGo = { ...dance, again: true, amid: 1, mid: true, frees: true, open: false, cost: 0, cast: swipe, now: null,
+    const letGo = { ...dance, again: true, lifts: .3, amid: 1, mid: true, frees: true, open: false, cost: 0, cast: swipe, now: null,
       begin(g, me) { give(me, 'dance', this.after, amount(me, 'dance')); } };
 
     // A blade flies to a place in the same time, however far it is, over whoever's in between. there(): where it comes down, or where a Wind Wall stopped it
@@ -6085,7 +6125,7 @@ champion('sion', {
     const LEAN = Math.tan(8 * TAU / 360);                  // his Q is a cone that begins far behind him
     const smash = { name: 'Decimating Smash', cd: atQ(10, 9, 8, 7, 6), cost: 45, cast: 2, open: true, aim: 'line', area: true, ahead: -80, range: 750, w: [101, 218], tip: 800, far: [500, 500, 675, 762.5, 850], beat: .25, need: 1,
       low: atQ(30, 45, 60, 75, 90) + atQ(.4, .5, .6, .7, .8) * ad, dmg: atQ(90, 155, 220, 285, 350) + atQ(1.2, 1.5, 1.8, 2.1, 2.4) * ad, slow: .5, time: .25, air: .5, high: 1, stun: 1.25, long: 2.25, lock: .25, rest: 2,
-      desc: 'Lift your axe for up to {cast}s, press again to let go: {low} damage in front of you, up to {dmg} the longer you wait, and it reaches further. After {need}s it also throws them up and stuns for {stun} to {long}s. If something holds or silences you, nothing happens.',
+      desc: 'Lift your axe for up to {cast}s. Let go of the key or press it again to swing: {low} damage in front of you, up to {dmg} the longer you wait, and it reaches further. After {need}s it also throws them up and stuns for {stun} to {long}s. If something holds or silences you, nothing happens.',
       now: me => me.cast && me.cast.i === 0 && letGo,
       beats: me => Math.round(8 * amount(me, 'smash')),
       // What it hits with so many of the eight steps: whoever touches that cone, but their middle has to be that close to him
@@ -6109,7 +6149,7 @@ champion('sion', {
         }
       },
       drop(g, me) { delete me.fx.smash; lift(g, me, 'smash'); } };
-    const letGo = { ...smash, name: 'Let Go', again: true, amid: 0, open: false, quiet: true, cost: 0, cast: 0, aim: 'self', now: null, begin: null, fire(g, me) { const c = me.fx.smash.c; c.n = smash.beats(me); c.t = 0; } };
+    const letGo = { ...smash, name: 'Let Go', again: true, lifts: .3, amid: 0, open: false, quiet: true, cost: 0, cast: 0, aim: 'self', now: null, begin: null, fire(g, me) { const c = me.fx.smash.c; c.n = smash.beats(me); c.t = 0; } };
 
     const furnace = { name: 'Soul Furnace', cd: atW(15, 14, 13, 12, 11), cost: atW(75, 80, 85, 90, 95), cast: 0, amid: true, mid: true, eager: true, lasts: 'furnace', aim: 'self', r: 525, area: true, type: 'magic', time: 6, wait: 3, kill: 4,
       shield: atW(60, 75, 90, 105, 120) + .4 * ap, part: atW(.08, .1, .12, .14, .16), dmg: atW(40, 65, 90, 115, 140) + .4 * ap, share: .14,
@@ -7038,6 +7078,1185 @@ champion('zaahen', {
     thief: { cast: k => k.ready(3) && k.d < k.me.c.skills[3].range && (k.held > .3 || k.hp < .5 || k.d < 350) && k.use(3) },
   },
 });
+
+// Warwick, patch 26.24. The numbers, their sources and what's in doubt: research\champs\warwick.md
+// On him: quick, haste: Blood Hunt, his attack speed and his speed towards them     lunge: Q, from the press until he lets go, v: 1 if he'll hang on     guard: E, v: 1 if he has howled already and only the rest of it is left
+//   maul: he holds them with R, and all his damage heals him     me.paces: how fast he was, asked again and again, me.leap: how far R goes by that. tick() puts it on the skill in every step, so a kit that's made anew has it, too
+// On the enemy: hunted: from W     scent: a trail leads to them even while they hide     On the ground: trail: what it looks like
+champion('warwick', {
+  base: { hp: [620, 99], hp5: [4, .75], mp: [280, 35], mp5: [7.45, .6], armor: [33, 4.4], mr: [32, 2.05], ad: [65, 2.5], as: [.638, .02], speed: 335, range: 125, windup: .175, feet: 35, body: 74.75 },
+  order: 'QWEQQRQWQ',
+  kit: ({ even, ad, bonus, ap, atQ, atW, atE, atR, thief }) => {
+    const { cos, sin, max, min, round } = Math;
+    // For one step he's `gap` away from somebody on the side `a` of them, wherever they've got to. gap: a function of how much of the dash is over
+    const stick = (me, { on, a, gap, t, T }, dt) => { const far = gap(1 - max(0, t - dt) / T), p = inArena(on.x + cos(a) * far, on.y + sin(a) * far, me.r); me.dash.vx = (p.x - me.x) / dt; me.dash.vy = (p.y - me.y) / dt; };
+
+    const bite = { name: 'Jaws of the Beast', cd: atQ(8, 7.5, 7, 6.5, 6), cost: atQ(80, 85, 90, 95, 100), cast: 0, aim: 'target', type: 'magic', onHit: 1, onAttack: true, lasts: 'lunge', mid: me => !!me.dash.slides, range: 365, bite: .264, near: 125, hold: .5, behind: 190, late: .08,
+      dmg: 1.2 * ad + ap, share: atQ(.06, .07, .08, .09, .1), heal: atQ(.25, .375, .5, .625, .75),
+      desc: 'Lunge at the enemy and bite, however they try to get away: {dmg} plus {share%} of their max health as magic damage. {heal%} of that heals you. Hold the key, or press it twice, and you hang on to them wherever they go and come down behind them.',
+      now: ({ dash: d, fx: { lunge: e } }) => e && !e.v && d && (d.t > bite.late ? hang : cling),
+      power(me, foe) { return this.dmg + this.share * foe.max; },
+      fire(g, me, c) {
+        const { foe } = me, e = give(me, 'lunge', 60);
+        cancelAttack(me);
+        me.order = { type: 'attack' };
+        dash(me, 0, 0, this.bite, { to: foe, gap: this.near, firm: true, open: true, end: () => this.close(g, me, foe, c, e) });
+      },
+      close(g, me, foe, c, e) {
+        const hit = by(c), far = dist(me, foe), on = e.v && !me.fx.root && !helpless(me) && !me.fx.hush, done = () => { delete me.fx.lunge; };
+        show(g, 'slash', .2, { x: me.x, y: me.y, a: angle(me, foe), r: far, arc: .5, side: me.side });
+        if (land(g, me, foe, this.power(me, foe), hit)) heal(g, me, hit.dmg * this.heal);
+        if (!on || g.winner) return done();
+        tell(me, 'moved', g);                              // for runes only this is a dash, the lunge isn't
+        dash(me, 0, 0, this.hold, { on: foe, a: angle(foe, me), gap: k => far - (far + this.behind) * k, firm: true, open: true, waits: true, end: done, stop: done });
+      } };
+    const hang = { ...bite, name: 'Hang On', again: true, quiet: true, mid: true, moves: true, cost: 0, aim: 'self', onHit: 0, onAttack: false, dmg: 0, power: null, lasts: null, now: null, fire(g, me) { me.fx.lunge.v = 1; } };
+    const cling = { ...hang, held: true };                 // only at the very end: whoever lets go before that has only tapped it
+
+    const hunt = { name: 'Blood Hunt', cd: atW(80, 70, 60, 50, 40), cost: 55, cast: .5, aim: 'self', mid: bite.mid, time: 8, fast: atW(.35, .425, .5, .575, .65), quick: atW(.7, .8, .9, 1, 1.1), keep: 1.25, half: .5, low: .25, times: 2, lost: .5, back: 3.5,
+      desc: 'Always: a trail leads you to an enemy below {half%} health. You attack them {quick%} faster, and run {fast%} faster towards them unless you\'ve just been fighting. Below {low%} it\'s {times} times as much. Press to hunt them for {time}s, whatever their health.',
+      // How much of it he has against them: nothing, all of it, or twice that
+      on(foe) { return !this.rank ? 0 : foe.hp < this.low * foe.max ? this.times : foe.hp < this.half * foe.max || foe.fx.hunted ? 1 : 0; },
+      wild(me, foe) { const n = this.on(foe); if (n) give(me, 'quick', this.keep, this.quick * n); },
+      fire(g, me) { for (const f of bodies(me.foe)) give(f, 'hunted', this.time); } };
+
+    const guard = { name: 'Primal Howl', cd: atE(15, 14, 13, 12, 11), cost: 40, cast: 0, aim: 'self', mid: true, area: true, lasts: ({ fx: { guard: e } }) => e && !e.v, r: 375, time: 2.75, less: atE(.35, .4, .45, .5, .55), wait: 1, fear: 1, slow: .9, rest: .25,
+      desc: 'Take {less%} less damage for up to {time}s. After {wait}s you can press again to end it with a howl, or it ends that way by itself: everyone around you runs from you for {fear}s, slowed by {slow%}, and your next attack is ready at once.',
+      now: ({ fx: { guard: e } }) => e && !e.v && (e.t <= guard.time - guard.wait ? howl : soon),
+      fire(g, me, c) { const e = give(me, 'guard', this.time); e.c = c; e.end = () => { if (!e.v) this.cry(g, me, c); }; },
+      cry(g, me, c) {
+        cancelAttack(me);
+        me.atkCd = 0;
+        extend(me, 'unarmed', this.rest);
+        me.cd = me.cd.map(t => max(t, this.rest));
+        show(g, 'blast', .4, { x: me.x, y: me.y, r: this.r, side: me.side });
+        for (const f of caught(me, { r: this.r })) { const hit = by(c); control(g, f, 'fear', this.fear, 0, hit); control(g, f, 'slow', this.fear, this.slow, hit); }
+      } };
+    const howl = { ...guard, name: 'Howl', again: true, cost: 0, lasts: null, now: null, fire(g, me, c) { delete me.fx.guard; this.cry(g, me, c); } };
+    const soon = { ...howl, eager: true, needs: () => false };       // pressed too early it's remembered
+
+    const ult = { name: 'Infinite Duress', cd: atR(110, 90, 70), cost: 100, cast: .1, early: true, aim: 'line', free: true, flees: true, moves: true, late: true, type: 'magic', onHit: 1, onAttack: true, brings: ['tick', 'dealt', 'leaps'], during: 'maul',
+      range: 837.5, w: 150, speed: 1800, run: 2.5, mean: 2.5, ask: .25, least: 275, time: 1.5, beat: .25, big: 2 / 9, small: 1 / 9, heal: 1, slide: 150, rest: .25, charge: .45,
+      dmg: atR(175, 350, 525) + 1.67 * bonus,
+      desc: 'Leap {range} far, further the faster you\'ve been running. Nothing holds you on the way. Hold the first enemy you meet for {time}s and bite them for {dmg} magic damage in all, three times as an attack would. All damage you deal to them meanwhile heals you.',
+      begin(g, me) { give(me, 'immune', 9); },
+      fire(g, me, c) {
+        tell(me, 'moved', g);
+        dash(me, c.a, this.speed, this.range / this.speed, { by: c, r: this.w, firm: true, hit: (foe, d) => { d.end = null; this.seize(g, me, foe, c); }, end: () => {
+          delete me.fx.immune;
+          tell(me, 'ult', g);
+          dash(me, c.a, this.slide / this.rest, this.rest, { slides: true, open: true });
+        } });
+      },
+      seize(g, me, foe, c) {
+        const d = foe.dash, firm = !!d && d.firm, far = dist(me, foe), near = min(far, me.r + foe.r), { guard: e } = me.fx;
+        delete me.fx.immune;
+        if (firm) d.firm = false;                          // in League it also takes hold of those whom nothing throws
+        const took = control(g, foe, 'pin', this.time + .02, 0, by(c)), { pin } = foe.fx;
+        if (firm) d.firm = true; else if (took) halt(foe);
+        if (!took) return tell(me, 'ult', g);
+        const it = give(me, 'maul', this.time + .1), done = () => { delete me.fx.maul; if (foe.fx.pin === pin) delete foe.fx.pin; tell(me, 'ult', g); };
+        const bites = (t, run) => after(g, t, () => { if (me.fx.maul === it) run(); });
+        extend(foe, 'revealed', this.time);
+        dash(me, 0, 0, this.time + .01, { on: foe, a: angle(foe, me), gap: k => max(near, far - (far - near) * 8 * k), shut: true, end: done, stop: done });
+        bites(this.charge, () => tell(me, 'ult', g));
+        for (let n = 1; n * this.beat <= this.time; n++) bites(n * this.beat, () => {
+          const s = n % 2 ? this : nip;
+          show(g, 'slash', .16, { x: me.x, y: me.y, a: angle(me, foe), r: me.c.range, arc: n % 2 ? .8 : .4, side: me.side });
+          if (foe.fx.pin === pin) land(g, me, foe, this.dmg * (n % 2 ? this.big : this.small), { ...by({ ...c, s }), basic: true });      // whoever has freed themselves isn't hurt any more
+        });
+        if (e && !e.v) { e.v = 1; guard.cry(g, me, e.c); }
+      } };
+    const nip = { ...ult, onHit: 0, onAttack: false };
+
+    return {
+      name: 'Warwick', color: '#7f9a94', recalls: true,
+      weapon: [['M3-18-5-28-8-16Z', 1.5, '#a9b8bd'], ['M3 18-5 28-8 16Z', 1.5, '#a9b8bd'], ['M14-17 26-16M17-13 30-10M19-9 30-4', 2.5], ['M14 17 26 16M17 13 30 10M19 9 30 4', 2.5]],
+      tip: 'Hunter. Once they bleed he smells them everywhere, and he only gets worse when he\'s nearly dead himself. Bite, howl, and leap at those who run.',
+      passive: { name: 'Eternal Hunger', dmg: even(6, 55) + .15 * bonus + .1 * ap, half: .5, low: .25, more: 2.5,
+        desc: 'Your attacks deal +{dmg} magic damage. While you have less than {half%} of your health you heal by what that does, and below {low%} by {more} times as much.' },
+      auras: [['guard', '#dfe9ff', 5], ['maul', '#ff6a6a', 4]], brands: [['hunted', '#ff6a6a']],
+      leaps(me) { const { run, range, w } = form(me, 3); return run && ready(me, 3) ? range + w : 0; },
+      less: (g, me, foe, hit) => me.fx.guard && hit.type !== 'true' ? guard.less : 0,
+      tick(g, me, dt) {
+        const { foe, dash: d, fx } = me;
+        if (!me.paces) Object.assign(me, { paces: Array(round(ult.mean / ult.ask)).fill(speedOf(me)), asked: 0 });
+        if ((me.asked -= dt) <= 0) { me.asked += ult.ask; me.paces.push(speedOf(me)); me.paces.shift(); me.leap = max(ult.least, ult.run * round(me.paces.reduce((a, b) => a + b) / me.paces.length)); }
+        me.c.skills[3].range = me.leap;
+        if (d && d.on) {
+          if (helpless(me) || fx.hush || (fx.maul && !hittable(d.on, me))) { me.dash = null; d.stop(); }
+          else { if (d.waits && d.on.dash) d.t = max(d.t, dt * 1.01); stick(me, d, dt); }        // whoever is on the way somewhere takes him along until they're there
+        }
+        if (thief) return;
+        const n = hunt.on(foe), fast = n && me.vx * (foe.x - me.x) + me.vy * (foe.y - me.y) > 0 ? n * hunt.fast * clamp((g.t - me.fought - hunt.lost) / hunt.back, 0, 1) : 0;
+        if (fast) give(me, 'haste', .1, fast); else delete fx.haste;
+        if (!n) return;
+        if (!canSee(foe)) give(foe, 'scent', .1);
+        if (!fx.trail) lay(g, me, { look: 'trail', x: me.x, y: me.y, t: .3, fly() { this.x = me.x; this.y = me.y; if (fx.trail) this.t = .3; } });
+        give(me, 'trail', .2);
+      },
+      start(g, me, foe) { if (!me.fx.quick) hunt.wild(me, foe); },
+      landed(g, me, foe, hit) { if (hit.share) this.again(g, me, foe); },
+      again(g, me, foe) { hurt(g, foe, me, this.passive.dmg, { how: 'proc', type: 'magic', hunger: true }); },
+      dealt(g, me, foe, hit) {
+        const { half, low, more } = this.passive, left = me.hp / me.max;
+        if (me.fx.maul) heal(g, me, hit.dmg * ult.heal);
+        if (thief) return;
+        if (hit.hunger && left < half) heal(g, me, hit.dmg * (left < low ? more : 1));
+        if (hit.how === 'attack' || hit.how === 'skill') hunt.wild(me, foe);
+      },
+      skills: [bite, hunt, guard, ult],
+    };
+  },
+  brain: {
+    spacing: () => 0,
+    cast: k => {
+      const { me, foe } = k, [q, w, e] = me.c.skills, { guard } = me.fx, r = form(me, 3), stays = k.held > .2 || amount(foe, 'slow') > .4, rests = !me.windup && me.atkCd > .3;
+      // R heals him by all he does, so not while he's whole, except to get hold of those who shoot or run
+      const leaps = k.ready(3) && !k.hard && !foe.fx.parry && !foe.fx.immune && k.far(3) < r.range + r.w && (k.hp < .75 || k.kills(3) || (k.d > q.range && (stays || k.foeHp < .5 || (foe.c.ranged && k.d < 700))));
+      if (k.ready(2) && (guard ? k.d < e.r - 30 && (rests || !!foe.cast || foe.hp < me.hp) : k.d < k.reach + 60 || leaps)) return k.use(2);
+      if (leaps) return k.use(3, k.aim(3));
+      if (k.ready(0) && k.d < q.range && !me.windup && (k.d > k.reach || rests || k.hp < .5)) return k.use(0);
+      if (k.ready(1) && !foe.fx.hunted && k.foeHp > w.half && (k.d > 600 || rests)) return k.use(1);
+    },
+    // E as soon as it's worth it, and holding on to those who would get away, or to whom he'd be thrown off
+    dash: k => {
+      const { me, foe } = k, [q, , e] = me.c.skills, { guard, lunge } = me.fx;
+      if (k.ready(2) && (!guard || k.d < e.r - 30)) k.use(2);
+      return k.ready(0) && (lunge ? k.hard || !!foe.dash || (foe.vx * (foe.x - me.x) + foe.vy * (foe.y - me.y) > 0 && foe.pace > speedOf(me)) : k.d < q.range) && k.use(0);
+    },
+    escape: k => k.ready(2) && !k.me.fx.guard && k.use(2),
+    // Somebody hides: W finds them, and R doesn't need to see them
+    guess: k => k.foe.fx.scent ? k.ready(3) && !k.hard && k.far(3) < k.me.c.skills[3].range && k.use(3, k.aim(3)) : k.ready(1) && k.use(1),
+  },
+  looks: {
+    trail(ctx, { x, y, owner: { foe } }, g) {
+      const dx = foe.at.x - x, dy = foe.at.y - y, far = Math.hypot(dx, dy), from = 90 / far, to = 1 - foe.r / far;
+      ctx.strokeStyle = '#d9444f'; ctx.lineWidth = 7;
+      if (from < to) { ctx.globalAlpha = .6; ctx.setLineDash([24, 32]); ctx.lineDashOffset = -g.t * 220 % 56; ctx.beginPath(); ctx.moveTo(dx * from, dy * from); ctx.lineTo(dx * to, dy * to); ctx.stroke(); }
+      if (!canSee(foe)) { ctx.setLineDash([]); ctx.globalAlpha = .9; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(dx, dy, foe.r, 0, TAU); ctx.stroke(); }      // that's where they are
+    },
+  },
+});
+
+// Quinn, patch 26.24. The numbers, their sources and what's in doubt: research\champs\quinn.md
+// On her: valor: it's too soon for his next mark     call: she waits for him to pick her up     flight: she's in the air     shy: damage has taken the speed of that     eyes: W shows her every bush
+// On the enemy: harrier: he's marked, v: 1 if a skill did it     nearsight: he knows nothing that's further away than v
+champion('quinn', {
+  base: { hp: [565, 107], hp5: [5.5, .55], mp: [269, 35], mp5: [7, .4], armor: [28, 4.7], mr: [33, 1.1], ad: [59, 3.2], as: [.668, .031], speed: 330, range: 525, windup: .17544, feet: 35 },
+  order: 'EQWWWRWQW',
+  kit: ({ even, bonus, ap, plus, atQ, atW, atE, atR, thief }) => {
+    const harrier = { name: 'Harrier', time: 4, rest: 1, wait: 7 * .99 ** (100 * Math.min(1, plus.crit)), dmg: even(15, 120) + .4 * bonus,
+      desc: 'Valor marks an enemy you could shoot, for {time}s. Your next attack on them deals {dmg} more and takes the mark. He does it again {wait}s after his last one is gone. Q, E and landing with R mark them, too.' };
+    const over = (me, { v }) => extend(me, 'valor', v ? harrier.rest : harrier.wait);
+    const mark = (me, foe, v, t = harrier.time) => {
+      if (foe.fx.harrier) over(me, foe.fx.harrier);        // there's only one, and the new one stays
+      const e = give(foe, 'harrier', t, v);
+      e.end = () => over(me, e);
+    };
+    const spur = me => { if (senses.rank) { give(me, 'quick', senses.time, senses.quick); give(me, 'haste', senses.time, senses.haste); } };
+
+    // The first step in the air: from now on she has his speed, and he's under her
+    const carry = (g, me) => {
+      const under = () => ({ x: me.x, y: me.y, a: me.face, t: 1 });
+      lend(me, 'flight', Infinity, { rush: f => f.fx.shy ? 0 : lines.rush });
+      lay(g, me, { look: 'valor', ...under(), fly() { if (me.fx.flight) Object.assign(this, under()); else this.t = 0; } });
+    };
+    // Back on the ground, and with `strikes` that's Skystrike, around herself or around `at`
+    const down = (g, me, strikes, at = me) => {
+      if (!me.fx.flight) return;
+      delete me.fx.flight; delete me.fx.shy;
+      refit(me);
+      if (!strikes) return;
+      show(g, 'ring', .35, { x: at.x, y: at.y, r: sky.r, side: me.side });
+      for (const f of caught(me, sky, at)) if (land(g, me, f, sky.dmg, by({ s: sky, i: 3 })) && !thief) mark(me, f, 1, sky.mark);
+    };
+    const stands = ({ foe: me }) => !me.fx.ground, stopped = ({ fx }, ...more) => ['stun', 'air', 'pin', 'hush', 'fear', 'charm', 'taunt', ...more].some(k => fx[k]);
+
+    const assault = { name: 'Blinding Assault', cd: atQ(11, 10.5, 10, 9.5, 9), cost: atQ(50, 55, 60, 65, 70), cast: .25, amid: 3, aim: 'line', range: 1050, w: 60, speed: 1550, area: true, blast: 210, dark: 1.75, sight: 350, dmg: atQ(65, 100, 135, 170, 205) + atQ(.8, .85, .9, .95, 1) * bonus + .5 * ap,
+      desc: 'Send Valor out. He stops at the first enemy: {dmg} damage to everyone within {blast}, and a mark. For {dark}s that enemy sees nothing further away than {sight}, not even you.',
+      begin(g, me, c) { c.from = { x: me.x, y: me.y }; down(g, me, true); },
+      fire(g, me, c) {
+        const hit = by(c);
+        shoot(g, me, c.a, { src: c, from: c.from, speed: this.speed, range: this.range, r: this.w, look: 'valor', hit: foe => {
+          show(g, 'blast', .3, { x: foe.x, y: foe.y, r: this.blast, side: me.side });
+          control(g, foe, 'nearsight', this.dark, this.sight, hit);
+          for (const f of caught(me, { r: this.blast }, foe)) if (land(g, me, f, this.dmg, f === foe ? hit : by(c)) && f === foe) mark(me, f, 1);
+        } });
+      } };
+
+    const senses = { name: 'Heightened Senses', cd: atW(50, 45, 40, 35, 30), cast: 0, mid: true, aim: 'self', time: 2, look: 2, sees: 2100, quick: atW(.28, .41, .54, .67, .8), haste: atW(.2, .25, .3, .35, .4),
+      desc: 'Works by itself: an attack on someone who is marked makes you attack {quick%} faster and walk {haste%} faster for {time}s. Press it to see into every bush for {look}s.',
+      fire(g, me) { give(me, 'eyes', this.look); } };
+
+    const vault = { name: 'Vault', cd: atE(12, 11, 10, 9, 8), cost: 50, cast: 0, amid: 3, aim: 'target', range: 600 + 2 * BODY, moves: true, needs: stands, flees: true, speed: 2500, far: 1200, out: 525, back: 850, nudge: 75, air: .5, slow: .5, fade: 1.5, dmg: atE(40, 65, 90, 115, 140) + .2 * bonus,
+      desc: 'Fly at an enemy: {dmg} damage, a mark, and they are knocked back for {air}s and up to {slow%} slower for {fade}s. Then you leap back until you are {out} away from them, and your next attack is ready.',
+      fire(g, me, c) {
+        const { foe } = me, gap = me.r + foe.r;
+        delete me.fx.call;
+        me.order = { type: 'attack' };                     // for when she's back, unless she's told something else on the way
+        tell(me, 'moved', g);
+        dash(me, c.a, this.speed, Math.max(.001, (dist(me, foe) - gap) / this.speed), { to: foe, gap, pace: this.speed, prey: foe, last: { x: foe.x, y: foe.y }, end: () => { if (way.to === foe) this.meet(g, me, c, foe); else down(g, me, true); } });
+        const way = me.dash;
+      },
+      meet(g, me, c, foe) {
+        const hit = by(c), a = angle(me, foe), { way } = pushed(foe, a, this.nudge), home = angle(foe, me), far = pushed(me, home, this.out - dist(me, foe)).way;
+        show(g, 'puff', .3, { x: foe.x, y: foe.y, r: foe.r + 25 });
+        if (land(g, me, foe, this.dmg, hit)) {
+          if (!me.fx.flight) mark(me, foe, 1);
+          control(g, foe, 'slow', this.fade, this.slow, hit, true);
+        }
+        if (control(g, foe, 'air', this.air, 0, hit)) dash(foe, a, way / this.air, this.air, { push: true });       // 75 is a guess, no source says how far. Riven's third Q does that much in this time
+        dash(me, home, this.back, far / this.back, { end: () => { me.atkCd = 0; down(g, me, true, foe); } });
+      } };
+
+    const lines = { name: 'Behind Enemy Lines', cd: 3, cost: atR(50, 25, 0), cast: 2.25, call: 2, undo: .5, moves: true, needs: stands, open: true, aim: 'self', lasts: 'flight', brings: ['tick', 'taken'], during: 'flight',
+      rush: atR(.7, 1, 1.3), shy: 3, strike: 700, dmg: atR(60, 90, 120) + .35 * bonus, mark: 4.5,
+      desc: 'Stand still for {cast}s and Valor picks you up. In the air you are {rush%} faster and pass through people, but damage takes that speed for {shy}s. Press again' + (thief ? ' to land: {dmg} damage to everyone within {strike}.'
+        : ', attack or use Q or E to land: {dmg} damage to everyone within {strike}, and a mark. You start each fight in the air.'),
+      now: ({ fx }) => fx.flight ? sky : fx.call && undo,
+      begin(g, me) { cancelAttack(me); give(me, 'call', this.cast + .1).aura = 95; },
+      fire(g, me) { if (me.fx.call) { delete me.fx.call; for (const f of bodies(me.foe)) delete f.fx.harrier; give(me, 'flight', Infinity); } } };
+    const undo = { ...lines, name: 'Break It Off', again: true, amid: 3, quiet: true, cost: 0, cast: 0, moves: false, now: null, begin: null,
+      desc: 'Stop waiting for Valor.',
+      needs: ({ foe: me }) => me.fx.call.t <= lines.call + .1 - lines.undo,
+      fire(g, me) { delete me.fx.call; } };
+    const sky = { ...undo, name: 'Skystrike', amid: null, quiet: false, eager: true, needs: null, area: true, r: lines.strike,
+      desc: 'Land, and deal {dmg} damage to everyone within {r}.' + (thief ? '' : ' They are marked for {mark}s.'),
+      fire(g, me) { down(g, me, true); } };
+
+    return {
+      name: 'Quinn', color: '#4a7298', ranged: 2000, recalls: true,
+      weapon: [['M4 15H35', 4], ['M27 2Q37 8 37 15 37 22 27 28', 3], ['M27 2 15 15 27 28', 1], ['M-15-9Q-13-27 3-30L13-26 5-23Q5-13-4-8Z', 1.5, '#3f8fd0'], ['M13-26 5-23', 2, '#ffc94d']],
+      tip: 'Scout with an eagle. Shoot whoever he has marked, and vault away from whoever gets to you.',
+      passive: harrier,
+      auras: [['quick', '#ffc94d', 3]], brands: [['harrier', '#ffc94d']],
+      setup(me) { me.unseen = 0; if (lines.rank) give(me, 'flight', Infinity); },      // from level 6 on she comes flying, as in League. Without this she'd have to call him first, and R's text has to lose its last sentence
+      tick(g, me, dt) {
+        const { fx, foe, cast: c, dash: d } = me, him = foe.real || foe, dark = him.fx.nearsight, calls = c && c.s.call, p = d && d.prey;
+        if (fx.call && (!calls || d || stopped(me))) delete fx.call;
+        if (calls && !fx.call) { me.cast = null; if (thief) delete fx.held; }                     // that was it, for him
+        if (fx.flight) {
+          extend(me, 'drift', .1);
+          if (!fx.flight.stats) carry(g, me);
+          if (stopped(me, 'root', 'ground')) down(g, me);
+        }
+        if (thief) return;
+        me.unseen = dark && dist(me, him) > dark.v ? me.unseen + dt : 0;
+        if (foe.c.scenery && (foe.fx.harrier || (fx.eyes && dist(me, foe) < senses.sees))) extend(foe, 'shown', .1);
+        if (p && d.to === p) { if (canTarget(p) && dist(me, p) < vault.far) d.last = { x: p.x, y: p.y }; else d.to = d.last; }      // out of her reach on the way: she ends up where he was
+        if (!fx.flight && !fx.valor && !foe.fx.harrier && inSight(foe) && dist(me, foe) <= reach(me)) mark(me, foe, 0);
+      },
+      taken(g, me) {
+        const { flight, call, shy } = me.fx;
+        if (shy) shy.t = lines.shy; else if (flight || call) lend(me, 'shy', lines.shy, {});
+      },
+      start(g, me) { down(g, me, true); },
+      swing(g, me, foe) {
+        if (foe.fx.harrier) spur(me);
+        return { even: 2, then: (f, hit) => {
+          const { harrier: e } = f.fx;
+          if (!e) return;
+          delete f.fx.harrier;
+          over(me, e); spur(me);
+          if (!hit.dodged) hurt(g, f, me, harrier.dmg, { how: 'proc', type: 'physical', steal: true, rides: true });
+        } };
+      },
+      skills: [assault, senses, vault, lines],
+    };
+  },
+  brain: {
+    guess: [0],
+    spacing: k => k.me.fx.flight ? 500 : k.reach - 25,
+    cast(k) {
+      const { me, foe, d } = k, { spot } = me.brain, [assault, senses, vault, lines] = me.c.skills, { harrier } = foe.fx, { quick } = me.fx, { ranged } = foe.c, between = me.atkCd > .25 || d > k.reach;
+      if (me.fx.flight) return k.ready(3) && d < lines.strike - (ranged ? 150 : 60) && k.use(3);      // the others come to her, but these back off
+      if (k.ready(1) && foe.fx.prowl) return k.use(1);     // Rengar, in a bush
+      const next = !harrier && !(senses.rank && quick && quick.t > .5), room = pushed(me, angle(spot, me), vault.out - d).way > (vault.out - d) * .6;      // next: another mark only when W's speed runs out, so that it lasts
+      if (k.ready(2) && d < vault.range && (ranged ? between && (next || k.kills(2)) : d < foe.c.range + 170 && (between || !harrier) && (room || k.hp < .4) && (next || k.hp < .5 || foe.pace > speedOf(me)))) return k.use(2);
+      if (k.ready(0) && between && (next || (ranged && !harrier) || d > k.reach + 60) && k.far(0) < assault.range * .9) return k.use(0, k.aim(0));
+      if (k.ready(3) && k.held + Math.max(0, d - foe.c.range - 2 * BODY) / Math.max(1, foe.pace) > lines.cast) return k.use(3);      // he can't get at her before she's up
+    },
+    step: k => k.d < 550 && (k.ready(2) ? k.use(2) : k.ready(0) ? k.use(0, k.aim(0)) : k.ready(3) && k.use(3)),        // he comes while she waits for Valor
+    // Between two attacks on somebody who has to come close: of 16 ways the one on which they're furthest behind by then, but still in reach
+    footwork(k) {
+      const { me, foe, d, reach } = k, { spot } = me.brain, each = clamp(me.atkCd / 5, .04, .2), mine = speedOf(me) * each, come = (foe.vx * (me.x - foe.x) + foe.vy * (me.y - foe.y)) / Math.max(1, d) * each;
+      if (me.fx.flight || foe.c.ranged) return null;
+      if (d <= reach - 5 && me.atkCd < .08 && !me.fx.blind) return { type: 'attack' };
+      const rate = (p, d) => Math.min(d, reach - 20) - 2 * Math.max(0, d - reach + 20) - .7 * (Math.max(0, 230 - Math.min(p.x, W - p.x)) + Math.max(0, 230 - Math.min(p.y, H - p.y)));
+      let best = null, top = -Infinity;
+      for (let n = 0; n < 16; n++) {
+        const a = n * TAU / 16; let p = me, q = spot;
+        for (let t = 1; t < 6; t++) {
+          p = room(me, p.x + Math.cos(a) * mine, p.y + Math.sin(a) * mine);
+          const h = angle(q, p), run = Math.min(come, Math.max(0, dist(p, q) - foe.c.range + 20));
+          q = inArena(q.x + Math.cos(h) * run, q.y + Math.sin(h) * run, foe.r);
+          const score = rate(p, dist(p, q) - (5 - t) * come);
+          if (score > top) { top = score; best = t < 5 ? p : room(me, me.x + Math.cos(a) * 200, me.y + Math.sin(a) * 200); }
+        }
+      }
+      return best;
+    },
+    thief: { cast: k => k.ready(3) && (k.me.fx.flight ? k.d < 620 : k.d > 750 || k.held > 2) && k.use(3) },          // he has to stand still for it, so not when she's near
+  },
+  looks: {
+    // The eagle, on his way or big under her while he carries her
+    valor(ctx, o, g) {
+      const [long, wide] = o.speed ? [1.25, .88] : [2.1, 2.1], flap = 1 + .13 * Math.sin(g.t * (o.speed ? 26 : 9));
+      ctx.rotate(o.a); ctx.scale(long, wide); ctx.fillStyle = '#3f8fd0'; ctx.lineWidth = 4;
+      for (const side of [-1, 1]) { ctx.beginPath(); ctx.moveTo(20, 0); for (const [x, y] of [[26, 26], [8, 62], [-8, 50], [-16, 36], [-20, 10]]) ctx.lineTo(x, y * side * flap); ctx.lineTo(-20, 0); ctx.fill(); ctx.stroke(); }
+      ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-48, -14); ctx.lineTo(-48, 14); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(46, 0); ctx.lineTo(28, -8); ctx.lineTo(28, 8); ctx.fillStyle = '#ffc94d'; ctx.fill();
+    },
+  },
+});
+
+// Kled, patch 26.24. The numbers, their sources and what's in doubt: research\champs\kled.md
+// me.hp and me.max are both of them together, Skaarl and him. A hit only takes from her until she runs, see low() and fatal()
+// His numbers   rider: how much of me.hp is his own     nerve: his courage     shells: shots in his pistol     loading: how much of the next one is missing, from 1 to 0
+// His effects   foot: he's on foot, with form 1, v: 1 while an enemy is close     joins: Skaarl is on her way back and takes the damage already, v: how long he still walks     frayed: no courage for so long
+//   fleet: he runs faster     violent: his fast attacks, v: how many he has done     rein: E's second press isn't ready yet     rampage: his R     On the enemy   quarry: E's mark     rope: his trap holds them
+champion('kled', {
+  base: { hp: [810, 142.8235], hp5: [6, .75], mp: [0, 0], mp5: [0, 0], armor: [35, 5.2], mr: [28, 2.05], ad: [65, 3.5], as: [.625, .035], speed: 345, range: 125, windup: .175, feet: 35 },
+  order: 'QEWQQRQWQ',
+  kit: ({ level, up, form: foot, ad, bonus, plus, rank, atQ, atW, atE, atR, thief }) => {
+    const grown = (...n) => n[(level >= 6) + (level >= 11) + (level >= 16)], own = up(410, 84);
+    const rides = ({ fx }) => !fx.foot || !!fx.joins;      // does Skaarl take the damage?
+    const quarry = me => bodies(me.foe).find(f => f.fx.quarry), grounded = me => !!(me.fx.root || me.fx.ground);
+    const runs = (g, me, o) => { g.things = g.things.filter(o => o.owner !== me || o.look !== 'skaarl'); if (o) lay(g, me, { look: 'skaarl', y: me.y, ...o }); };
+
+    const lizard = { name: 'Skaarl, the Cowardly Lizard', own, safe: .5, lunge: 200, speed: 400, slower: 40, reach: 125, deals: grown(.85, .9, .95, 1), fast: 70 + 5 * (level - 1), near: 1200, keeps: 1.5, tough: 4 + .01 * plus.hp, each: .3, close: 1400,
+      hit: 15, full: 100, join: .25, stiff: .25, share: grown(.4, .5, .6, .7), calm: 30,
+      desc: 'Skaarl has a health bar of her own, above yours. When it\'s empty she runs, and nothing touches you for {safe}s. On foot you run at enemies faster and reach further, but have no E and no R. Attacks that hit give {hit} courage. With {full} she\'s back, with {share%} of her health. Then none for {calm}s.' };
+    const tougher = ({ c: { passive: p } }, { v }) => p.tough * (1 + v * p.each);
+    const hurry = (me, t) => { const e = me.fx.fleet; if (e) e.t = Math.max(e.t, t); else lend(me, 'fleet', t, { ms: lizard.fast }); };
+    // So much courage. Once he has enough she's there, and he gets on her as soon as he's done with what he has begun
+    const cheer = (g, me, n) => {
+      if (g.winner || rides(me) || me.fx.frayed) return;
+      me.nerve = Math.min(lizard.full, me.nerve + n);
+      if (me.nerve < lizard.full) return;
+      me.rider = me.hp;
+      me.hp += lizard.share * (me.max - own);
+      give(me, 'joins', Infinity, lizard.join);
+      give(me, 'frayed', lizard.calm);
+      runs(g, me, { x: me.x + (me.side ? 420 : -420), t: 1, to: me, speed: 1700 });
+      say(g, me, 'Skaarl is back!', '#a9dc6c', 20);
+    };
+    const mount = (g, me) => {
+      for (const k of ['foot', 'joins', 'fleet']) delete me.fx[k];
+      runs(g, me);
+      refit(me);
+      me.cd[0] = me.cd[2] = lizard.stiff;                  // both ready again
+      me.cd[3] = Math.max(me.cd[3], lizard.stiff);
+      extend(me, 'unarmed', lizard.stiff);
+      me.nerve = 0;
+    };
+
+    const trap = { name: 'Bear Trap on a Rope', cd: atQ(11, 10, 9, 8, 7), cast: .25, mid: true, aim: 'line', range: 800, w: 45, speed: 1600, beside: 60, dmg: atQ(30, 55, 80, 105, 130) + .6 * bonus, seen: 2.5,
+      hold: 1.75, long: 800, short: 625, sure: .25, rip: atQ(60, 110, 160, 210, 260) + 1.2 * bonus, pull: 150, air: .25, slow: atQ(.3, .35, .4, .45, .5), time: 2.5,
+      desc: 'Throw a bear trap on a rope for {dmg} damage. After {hold}s you rip it back: {rip} damage, it pulls them towards you and slows them by {slow%} for {time}s. They can only tear the rope by getting further than {short} away from you.',
+      power() { return this.dmg + this.rip; },
+      fire(g, me, c) {
+        const beside = caught(me, { r: this.beside, edge: true }).find(canTarget);
+        if (beside) this.snap(g, me, c, beside); else bolt(g, me, c, 'trap', f => this.snap(g, me, c, f));
+      },
+      // It has them. The rope is a thing at his place with a hold on them, and how long it still is gets less and less
+      snap(g, me, c, f) {
+        const { hold, long, short, sure } = this;
+        if (!land(g, me, f, this.dmg, by(c))) return;
+        give(f, 'revealed', this.seen);
+        give(f, 'rope', hold + .1);
+        lay(g, me, { look: 'rope', x: me.x, y: me.y, to: me, speed: 1e4, t: hold, by: c, on: f, far: long, s: { aim: 'self', r: short, edge: true, pulls: true },
+          fly() {
+            const gone = hold - this.t;
+            this.far = long + (short - long) * gone / hold;
+            if (f.fx.rope && f.hp > 0 && (gone < sure || dist(me, f) - f.r <= this.far)) return;
+            this.go = null; this.t = 0;
+            delete f.fx.rope;
+          },
+          go: () => {
+            const hit = { ...by(c), from: f }, way = clamp(dist(me, f) - me.c.feet - f.c.feet, 0, this.pull);
+            delete f.fx.rope;
+            land(g, me, f, me.c.trap.rip, hit);            // by his attack damage of now, also when he isn't on her any more
+            if (control(g, f, 'air', this.air, 0, hit)) dash(f, angle(f, me), way / this.air, this.air);
+            control(g, f, 'slow', this.time, this.slow, hit);
+          } });
+      } };
+
+    const grow = atQ(18, 16, 14, 12, 10), pistol = { name: 'Pocket Pistol', cd: grow, wait: 3, cast: .25, stock: true, aim: 'line', free: true, flees: true, range: 700, w: 40, speed: 3000, muzzle: 55, pellets: 5, angle: 5, dmg: atQ(35, 50, 65, 80, 95) + .65 * bonus, more: .2, gives: 5, kick: 300, recoil: 1025, most: 2,
+      desc: 'Fire {pellets} pellets that spread out, and fly back from it. The first one to hit deals {dmg} damage, every other {more%} of that, and each gives {gives} courage. You have {most} shots when you fall off Skaarl, and get a new one every {cd}s.',
+      power() { return this.dmg * (1 + this.more * (this.pellets - 1)); },
+      now: ({ shells }) => loaded[shells],
+      // What all of them together hit: how far they get to either side
+      joins(me, at, a) {
+        const { range, w, muzzle } = this, out = this.angle * TAU / 360 * (this.pellets - 1) / 2, end = range - me.foe.r, bow = (r, from, to) => Array.from({ length: 17 }, (_, n) => { const b = from + (to - from) * n / 16; return [r * Math.cos(b), r * Math.sin(b)]; });
+        const lean = out + Math.atan2(w, end), far = Math.hypot(end, w), start = bow(w, out + TAU / 4, TAU * .75 - out).map(([x, y]) => [x + muzzle, y]);
+        return { x: me.x, y: me.y, a, s: { lines: [[...bow(far, -lean, lean), ...start]] } };
+      },
+      fire(g, me, c) {
+        const met = new Map(), back = c.a + TAU / 2, { way } = pushed({ x: me.x, y: me.y, r: me.r }, back, this.kick);      // over terrain, but not over an edge
+        me.shells--; me.cd[0] = this.wait * this.cd / grow;      // with none left, tick() keeps it shut until there's another
+        for (let n = 0; n < this.pellets; n++) {
+          const a = c.a + (n - (this.pellets - 1) / 2) * this.angle * TAU / 360;
+          shoot(g, me, a, { src: c, from: { x: me.x + Math.cos(a) * this.muzzle, y: me.y + Math.sin(a) * this.muzzle }, speed: this.speed, range: this.range - this.muzzle, r: this.w, look: 'pellet', hit: f => {
+            const first = !met.has(f);
+            met.set(f, true);
+            if (land(g, me, f, this.dmg * (first ? 1 : this.more), by(c))) cheer(g, me, this.gives);
+          } });
+        }
+        if (grounded(me)) return;
+        tell(me, 'moved', g);
+        dash(me, back, this.recoil, way / this.recoil);
+      } };
+    const loaded = [null, 'Pistol: 1 shot', 'Pistol: 2 shots'].map(label => label && { ...pistol, label, now: null });
+
+    const violent = { name: 'Violent Tendencies', cd: atW(13, 12, 11, 10, 9), cast: 0, aim: 'self', lasts: 'violent', needs: () => false, less: 1.5, quick: 1.5, time: 4, most: 4, flat: atW(20, 30, 40, 50, 60), share: atW(.045, .05, .055, .06, .065) + .0002 * bonus + .00004 * plus.hp,
+      desc: 'Nothing to press, and it works on foot, too. When it\'s ready, your next {most} attacks come {quick%} faster, for up to {time}s. The last one deals {flat} plus {share%} of their max health on top. While it cools down, every attack that hits takes {less}s off.',
+      lit: me => rank('W') && (me.fx.violent || !me.cd[1]) && '#ff7a4a',
+      power(me, foe) { return this.flat + this.share * foe.max; },
+      fire() {} };
+    const rage = me => { give(me, 'violent', violent.time); give(me, 'quick', violent.time, violent.quick); };
+
+    const joust = { name: 'Jousting', cd: atE(13, 12, 11, 10, 9), cast: 0, aim: 'line', area: true, moves: true, free: true, flees: true, halts: true, needs: ({ foe: me }) => !grounded(me), lasts: ({ dash: d }) => !!d && d.first,
+      range: 550, w: 100, speed: 945, rush: 600, dmg: atE(35, 60, 85, 110, 135) + .55 * bonus, on: 350, mark: 3, wait: .5, tie: 765, past: 200, haste: .5, time: 1,
+      desc: 'Ride through the enemy for {dmg} damage. That marks them for {mark}s and makes you {haste%} faster for {time}s. Press again to ride back through them, for as much damage. The mark is gone when they get further than {tie} away. Not on foot.',
+      now: me => quarry(me) && again,
+      fire(g, me, c) { this.ride(g, me, c, c.a, pushed(me, c.a, this.range).way, { first: true, bumps: true }); },
+      // way: how far he goes if nobody is in it
+      ride(g, me, c, a, way, how) {
+        const v = this.rush + speedOf(me), go = (way, more) => dash(me, a, v, way / v, { by: c, r: this.w, open: true, ...how, ...more });
+        let met = false;
+        tell(me, 'moved', g);
+        go(way, { hit: (f, d) => {
+          const took = land(g, me, f, this.dmg, by(c)), left = how.first && !met ? pushed(me, a, this.on).way : v * d.t;
+          met = true;
+          if (took && how.first) { give(f, 'quarry', this.mark); give(f, 'revealed', this.mark); }
+          go(left, { ...onward(d, f), end: () => { if (how.first) give(me, 'rein', this.wait);        // not `again`: with that the engine asks for no cooldown
+            if (took) give(me, 'haste', this.time, this.haste); } });
+        } });
+      } };
+    // To where they are now and on, over terrain, but not over what's behind them
+    const again = { ...joust, name: 'Joust Back', again: true, eager: true, now: null, aim: 'self', needs: ({ foe: me }) => !grounded(me) && !me.fx.rein,
+      begin(g, me) { cancelAttack(me); },
+      fire(g, me, c) {
+        const f = quarry(me), a = angle(me, f), { x, y } = f;
+        delete f.fx.quarry;
+        this.ride(g, me, c, a, dist(me, f) + pushed({ x, y, r: me.r, rocks: me.rocks }, a, this.past).way, {});
+      } };
+
+    const charge = { name: 'Chaaarge!!!', cd: atR(140, 125, 110), cast: 0, aim: 'spot', mid: true, moves: true, free: true, flees: true, late: true, type: 'magic', air: .25, needs: ({ foe: me }) => !grounded(me), brings: ['tick'], during: 'rampage',
+      least: 500, range: atR(3500, 4000, 4500), time: 15, shield: atR(200, 300, 400) + 3 * bonus, first: .2, beat: .25, each: .1, stays: 2, from: .5, top: 950, grow: 3, ripe: 3, spot: 500, behind: 150, speed: 1000, dmg: atR(.04, .06, .08) + .0003 * bonus, most: 3, throws: 150, knock: 600,
+      desc: `Charge to the cursor, faster and faster. Nothing stops you${thief ? '' : ' as long as Skaarl lasts'}. A shield grows up to {shield}. You ram the first enemy near your way for {dmg%} of their max health as magic damage, up to {most} times that after {ripe}s, and throw them back.${thief ? '' : ' Not on foot.'}`,
+      power(me, foe) { return this.dmg * foe.max * this.most / 2; },
+      fire(g, me, c) {
+        const free = rawSpeed(me) / (1 - amount(me, 'slow') * (1 - me.c.grip)), e = Object.assign(give(me, 'rampage', this.time), { c, his: Math.min(this.top, softCap(free)), a: c.a, parts: 0, left: Infinity, idle: 0, order: { type: 'idle' } });
+        give(me, 'immune', this.time);
+        me.order = e.order;
+        shield(g, me, 'charge', this.first * this.shield, this.time);
+        dash(me, c.a, 0, 1, { firm: true, shut: true, bumps: true, runs: true, end: () => this.over(g, me, e) });
+      },
+      // One step of it, until somebody is near enough
+      run(g, me, e, dt) {
+        const gone = this.time - e.t, { c } = e, d = me.dash, more = Math.min(8, Math.floor(gone / this.beat + 1e-6)) - e.parts, old = me.shields.find(s => s.from === 'charge');
+        if (more > 0) { e.parts += more; if (old) { old.v += more * this.each * this.shield; pool(me); } else shield(g, me, 'charge', more * this.each * this.shield, this.time); }
+        if (!d) return this.over(g, me, e);
+        if (!d.runs) return;
+        me.queued = null;                                  // what's pressed while he runs would come far too late
+        const f = bodies(me.foe).find(f => inSight(f) && dist(me, f) - f.r <= this.spot && (f.x - me.x) * Math.cos(e.a) + (f.y - me.y) * Math.sin(e.a) >= -this.behind);
+        if (f) return this.dive(g, me, e, f, Math.min(1, gone / this.ripe));
+        let to = placeFor(me, c.x, c.y);
+        for (const z of g.zones) if (shuts(z, me)) to = within(z, to);
+        const left = dist(me, to), v = gone < this.from ? e.his : e.his + (this.top - e.his) * Math.min(1, Math.floor(gone / this.beat + 1e-6) * this.beat / this.grow);
+        d.t = Math.min(1, left / v);                       // it goes on until he's there
+        if (left < e.left - 1) Object.assign(e, { left, idle: 0 }); else if ((e.idle += dt) > 1.5) d.t = 0;      // something keeps him from it
+        if (left > 1) e.a = angle(me, me.rocks.length ? detour(g, me, to) : to);
+        me.face = e.a; d.vx = Math.cos(e.a) * v; d.vy = Math.sin(e.a) * v;
+      },
+      // At them, wherever they go
+      dive(g, me, e, f, ripe) {
+        const { c } = e, seen = give(f, 'revealed', this.time);
+        dash(me, angle(me, f), this.speed, dist(me, f) / this.speed, { to: f, pace: this.speed, firm: true, shut: true, by: c, r: me.r, hit: o => {
+          const hit = by(c);
+          land(g, me, o, this.dmg * o.max * (1 + (this.most - 1) * ripe), hit);
+          shove(g, o, angle(me, o), this.throws, this.knock, hit);
+          if (me.order === e.order) me.order = { type: 'attack' };
+        }, end: () => { if (f.fx.revealed === seen) delete f.fx.revealed; this.over(g, me, e); } });
+      },
+      over(g, me, e) {
+        if (e.over) return;
+        const s = me.shields.find(s => s.from === 'charge');
+        e.over = true;
+        delete me.fx.rampage; delete me.fx.immune;
+        if (s) { s.t = this.stays; pool(me); }
+        tell(me, 'ult', g);
+      } };
+    const [ride, ram] = [joust, charge].map(s => ({ ...s, label: 'Not on foot', needs: () => false, now: null }));
+
+    return {
+      name: 'Kled', recalls: true, color: foot ? '#20262d' : '#7fa845', when: foot ? 'On Skaarl: ' : 'On foot: ', trap,
+      weapon: foot ? [[[0, 0, 9], 1.5, '#c98f5e'], [[-1, 0, 6.5], 0, '#6b4a2f'], ['M-3-3-13-10', 2.5], ['M6-9 21-14', 4], ['M7 8 24 15', 3], ['M19 20 27 9Q32 17 26 23Z', 1.5, '#c9d1da']]
+        : [['M-17-6-36 0-17 6Z', 1.5, '#7fa845'], ['M13-11Q30-14 40-5Q43 0 40 5Q30 14 13 11Z', 1.5, '#9ccb5b'], [[29, -7, 2.4], 0, '#fff'], [[29, 7, 2.4], 0, '#fff'], [[-3, 0, 9], 1.5, '#c98f5e'], [[-4, 0, 6.5], 0, '#6b4a2f'], ['M-6-3-16-10', 2.5], ['M4 8 21 19', 3], ['M15 23 24 13Q29 21 23 27Z', 1.5, '#c9d1da']],
+      tip: 'Madman on a cowardly lizard. Get a rope on them, hit them four times and ride through them. When she runs, keep hitting until she comes back.',
+      passive: lizard,
+      ...foot && { range: 250 + 2 * BODY },
+      also: foot ? [trap] : [pistol],
+      low: me => rides(me) ? me.rider : 0,
+      health: me => rides(me) ? [[me.hp - me.rider, me.max - own, '#9ccb5b', 'Skaarl'], [me.rider, own, '', 'Kled']] : [[me.hp, own, '', 'On foot']],
+      rises: me => rides(me) ? me.max : 0,                 // it takes more than one hit, so that no bot tries to finish him off while she's there
+      bar: me => rides(me) ? null : me.fx.frayed ? [me.fx.frayed.t, lizard.calm, '#7d8894'] : [me.nerve, lizard.full, me.nerve < lizard.full / 2 ? '#eef2f6' : '#ffd166'],
+      pips: me => rank('W') && [me.fx.violent ? violent.most - me.fx.violent.v : me.cd[1] ? 0 : violent.most, violent.most, '#ff7a4a', true],
+      auras: [['violent', '#ff7a4a', 4]],
+      brands: [['quarry', '#ffd98a']],
+      setup(me) { if (!thief) Object.assign(me, { rider: own, nerve: 0, shells: 0, loading: 1 }); },
+      tick(g, me, dt) {
+        const { fx, foe } = me;
+        if (fx.rampage) fx.rampage.c.s.run(g, me, fx.rampage, dt);
+        if (thief) return;
+        const f = quarry(me), at = lastSeen(foe), d = dist(me, at);
+        if (f && dist(me, f) - f.r > joust.tie) delete f.fx.quarry;
+        if (rides(me)) me.hp = Math.max(me.hp, me.rider + 1);          // Mordekaiser's R takes health without a hit
+        if (rides(me)) me.rider = clamp(me.hp - me.max + own, me.rider, own);          // she's full: the rest is for him
+        else me.rider = me.hp = Math.min(me.hp, own);
+        if (!foot) return;
+        if (me.cast && me.cast.s.name === trap.name) me.cd[0] = 0;       // the one he was throwing as he fell
+        const close = canSee(foe) && d < lizard.close ? 1 : 0;
+        if (fx.foot.v !== close) { fx.foot.v = close; refit(me); }
+        if ((foe.unseen || 0) < lizard.keeps && d < lizard.near && turn(me.face, angle(me, at)) < TAU / 4) hurry(me, .1);
+        const { cd } = this.skills[0];
+        if (me.shells < pistol.most && (me.loading -= dt / cd) <= 0) { me.loading = 1; me.shells++; }
+        if (!me.shells) me.cd[0] = Math.max(me.cd[0], me.loading * cd);
+        if (fx.joins && !(fx.joins.v = Math.max(0, fx.joins.v - dt)) && !me.cast && !me.dash && !me.windup) mount(g, me);
+      },
+      // Skaarl runs. An attack, E and R are over, but a trap that he's throwing still flies, and W and the rope go on
+      fatal(g, me) {
+        if (!rides(me)) return false;
+        const { rampage: r } = me.fx, a = me.side ? 0 : TAU / 2, f = quarry(me);
+        if (r) r.c.s.over(g, me, r);
+        if (f) delete f.fx.quarry;
+        halt(me);
+        me.dash = null;
+        if (me.windup) Object.assign(me, { windup: null, atkCd: 0 });
+        cleanse(me);
+        for (const k of ['joins', 'rein', 'haste']) delete me.fx[k];
+        lend(me, 'foot', Infinity, { form: 1, ms: -lizard.slower }, { armor: tougher, mr: tougher });
+        Object.assign(me, { nerve: 0, shells: pistol.most, loading: 1, fell: g.t });
+        me.cd[0] = 0;
+        give(me, 'ghost', lizard.safe, 1);
+        dash(me, a, lizard.speed, lizard.lunge / lizard.speed, { firm: true, bumps: true });
+        runs(g, me, { x: me.x, t: 1.4, to: { x: me.side ? W + 400 : -400, y: me.y }, speed: 1100 });
+        say(g, me, 'Skaarl ran!', '#ffe08a', 20);
+        return true;
+      },
+      mend: me => !rides(me) && me.hp > own - .01 ? -1 : 0,             // on foot there's no more of him than that
+      start(g, me) { if (rank('W') && !me.cd[1] && !me.fx.violent) rage(me); },
+      swing(g, me) {
+        const { violent: v } = me.fx, fresh = rank('W') && !v && !me.cd[1], last = v && ++v.v >= violent.most;
+        if (fresh) rage(me);                               // begun before it was ready: that starts it, but isn't one of the four
+        if (last) { delete me.fx.violent; delete me.fx.quick; }
+        return { more: foot ? (lizard.deals - 1) * ad : 0, then: f => {
+          if (last) { const c = { s: this.skills[1], i: 1 }; land(g, me, f, c.s.power(me, f), { ...by(c), basic: true }); }
+          else if (!v && !fresh && rank('W')) me.cd[1] = Math.max(0, me.cd[1] - violent.less);
+          if (foot) { hurry(me, lizard.keeps); cheer(g, me, lizard.hit); }
+        } };
+      },
+      skills: foot ? [pistol, violent, ride, ram] : [trap, violent, joust, charge],
+    };
+  },
+  looks: {
+    // As wide as it hits, with the rope to him
+    trap(ctx, o) {
+      const { r, owner } = o, full = ctx.globalAlpha;
+      ctx.save(); ctx.strokeStyle = '#d8b07a'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(owner.x - o.x, owner.y - o.y); ctx.stroke(); ctx.restore();
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.globalAlpha = full * .25; ctx.fill(); ctx.globalAlpha = full; ctx.lineWidth = 7; ctx.stroke();
+      ctx.strokeStyle = '#eef2f6'; ctx.beginPath(); for (let n = 0; n < 8; n++) { const a = n * TAU / 8; ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); ctx.lineTo(Math.cos(a) * r * .5, Math.sin(a) * r * .5); } ctx.stroke();
+    },
+    pellet(ctx, o) {
+      const full = ctx.globalAlpha;
+      ctx.rotate(o.a); ctx.globalAlpha = full * .22; ctx.lineWidth = 2 * o.r; ctx.beginPath(); ctx.moveTo(-60, 0); ctx.lineTo(0, 0); ctx.stroke();
+      ctx.globalAlpha = full; ctx.lineWidth = 14; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(-34, 0); ctx.lineTo(8, 0); ctx.stroke();
+    },
+    // From him to them, and in front of them how far they have to get for it to tear. That comes closer. Around them: how long it still holds
+    rope(ctx, o) {
+      const x = o.on.x - o.x, y = o.on.y - o.y, a = Math.atan2(y, x), d = Math.hypot(x, y), far = o.far + o.on.r, tight = d / far, full = ctx.globalAlpha;
+      ctx.lineWidth = 6; ctx.setLineDash([26, 14]); ctx.globalAlpha = full * .8; ctx.beginPath(); ctx.arc(0, 0, far, a - .3, a + .3); ctx.stroke(); ctx.setLineDash([]);
+      ctx.globalAlpha = full; ctx.strokeStyle = tight > .85 ? '#ff7a4a' : '#d8b07a'; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(x / 2 + y * .25 * (1 - tight), y / 2 - x * .25 * (1 - tight), x, y); ctx.stroke();
+      ctx.lineWidth = 9; ctx.beginPath(); ctx.arc(x, y, o.on.r + 38, -TAU / 4, TAU * (o.t / o.T - .25)); ctx.stroke();
+    },
+    // On her own, on her way out or back
+    skaarl(ctx, o) {
+      const a = Math.atan2(o.to.y - o.y, o.to.x - o.x), step = Math.sin(o.t * 40) * 12;
+      ctx.globalAlpha *= Math.min(1, o.t * 3); ctx.rotate(a); ctx.lineWidth = 5; ctx.strokeStyle = '#eef2f6'; ctx.fillStyle = '#7fa845';
+      ctx.beginPath(); for (const [x, y] of [[30, 1], [30, -1], [-26, 1], [-26, -1]]) { ctx.moveTo(x, y * 30); ctx.lineTo(x + step * y * Math.sign(x), y * 62); } ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-130, 0); ctx.quadraticCurveTo(-50, -52, 20, -40); ctx.quadraticCurveTo(70, -52, 118, -18); ctx.quadraticCurveTo(128, 0, 118, 18); ctx.quadraticCurveTo(70, 52, 20, 40); ctx.quadraticCurveTo(-50, 52, -130, 0); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; for (const y of [-22, 22]) { ctx.beginPath(); ctx.arc(84, y, 8, 0, TAU); ctx.fill(); }
+    },
+  },
+  brain: {
+    // On foot, with no courage to win for a while, he shoots from where they don't reach him
+    spacing: ({ me: { fx }, foe, foeHp }) => fx.foot && fx.frayed && fx.frayed.t > 6 && !foe.c.ranged && foeHp > .25 ? 560 : 0,
+    cast(k) {
+      const { me, foe } = k, { fx } = me, { spot } = me.brain, near = k.d <= k.reach, pause = !near || me.atkCd > .3, held = foe.fx.quarry;
+      if (fx.foot) return k.ready(0) && pause && k.far(0) < 620 && k.use(0, k.aim(0));
+      if (k.ready(3) && k.d > 750 && !foe.fx.rope) return k.use(3, spot);
+      if (k.ready(2) && held && (k.d > k.reach + 40 || held.t < .5)) return k.use(2);
+      if (k.ready(0) && pause && k.far(0) < 660) return k.use(0, k.aim(0));
+      if (k.ready(2) && !held && !near && k.far(2) < 560) return k.use(2, k.aim(2));
+    },
+    dash: k => k.me.dash.by && k.ready(0) && k.d < 500 && k.use(0, k.aim(0)),            // in the middle of E
+    // Out of the way of what would move him, with E to the side
+    escape(k, soon) {
+      const { me } = k, { spot, side } = me.brain, a = angle(spot, me), far = me.c.skills[2].range;
+      const to = !me.fx.foot && !k.foe.fx.quarry && k.hard && soon > .15 && k.ready(2) && [1.6, -1.6, 2.2, -2.2].map(turn => inArena(me.x + Math.cos(a + turn * side) * far, me.y + Math.sin(a + turn * side) * far, me.r)).find(p => dist(me, p) > far * .7 && k.safe(p));
+      return to && k.use(2, to);
+    },
+    thief: { cast: k => k.ready(3) && k.d > 600 && k.use(3, k.me.brain.spot) },
+  },
+});
+
+// His legs: me.legs, see legSpot() in the sim block
+// Effects on him   purge: W is on. on: for how long, beat: seconds until its next shot     heavy: slower, because he has just fired it     lull: it's quiet meanwhile, because of another skill     tagged: whom he hit last with those (at), W fires at them first
+//   toss: E has caught somebody, to: where they'll land     drill: R, from the press until all is over. at: whom it's in     mercy: he has pressed it again     grind: he's reeling them in, and can do nothing but walk
+// On the enemy   doom: the drill is in them, see doom()
+champion('urgot', {
+  base: { hp: [655, 102], hp5: [7.5, .7], mp: [340, 45], mp5: [7.25, .8], armor: [36, 5], mr: [32, 2.05], ad: [63, 4], as: [.625, .0375], speed: 330, range: 350, windup: .15, feet: 50, body: 80 },
+  order: 'EWQWWRWEW',
+  kit: ({ level, ad, bonus, plus, atQ, atW, atE, atR, thief }) => {
+    const by5 = (...n) => n[level < 6 ? 0 : level < 9 ? 1 : level < 11 ? 2 : level < 13 ? 3 : 4];
+    const flames = { name: 'Echoing Flames', legs: 6, near: 650, cone: { range: 700, arc: TAU / 12 }, cd: by5(30, 20, 10, 5, 2.5), warn: 2.5, part: by5(.02, .03, .04, .05, .06), dmg: (level < 15 ? by5(.4, .52, .64, .76, .88) : 1) * ad,
+      desc: 'Each of your six legs covers a sixth of the way around you, and they never turn. When an attack or a shot of Purge reaches somebody in front of a leg that is ready, it blasts everyone there for {dmg} damage and {part%} of their max health. Then it needs {cd}s.',
+      fire(g, me, f, { cast }) {
+        const a = angle(me, f), l = me.legs.find(l => turn(a, l.a) < TAU / this.legs / 2 + 1e-9);
+        if (l.wait || f.hp <= 0 || dist(me, f) > this.near) return;
+        l.wait = this.cd;
+        show(g, 'flash', .25, { x: me.x, y: me.y, a: l.a, s: this.cone, side: me.side });
+        for (const o of caught(me, this.cone, me, l.a)) hurt(g, o, me, this.dmg + this.part * o.max, { how: 'proc', type: 'physical', s: this, cast, spell: true, area: true });
+      } };
+    const tag = (me, f) => { if (!thief) give(me, 'tagged', purge.mark).at = f; };
+
+    const after5 = atW(0, 0, 0, 0, 1), guns = ' damage each, half of what your items and runes add to a hit, no critical strikes. You walk slower while you fire, can\'t attack, and slows on you are {grip%} weaker.';
+    const purge = { name: 'Purge', cd: atW(12, 9, 6, 3, 0), cost: atW(40, 30, 20, 10, 0), cast: 0, amid: true, mid: true, lasts: 'purge', aim: 'self', time: atW(4, 4, 4, 4, Infinity), every: 1 / 3, dmg: 12 + atW(.2, .235, .27, .305, .34) * ad, share: .5, range: 450, speed: 2500, mark: 5,
+      ms: -125, slows: .5, grip: .4, far: -200, rest: .5, gap: .25, needs: ({ foe: me }) => !me.fx.grind,
+      desc: `${after5 ? 'Until you press again' : 'For {time}s'} you fire at the nearest enemy 3 times a second, whatever else you do: {dmg}${guns}${after5 ? '' : ' Press again to stop.'}`,
+      now: me => me.fx.purge && cease,
+      fire(g, me) { const s = this; Object.assign(lend(me, 'purge', s.time, { grip: s.grip }), { on: 0, beat: 0, aura: s.range + me.foe.r, end() { if (this.beat < s.every / 2) s.shot(g, me); } }); },      // the last one comes in the same step
+      run(g, me, p, dt) {
+        p.on += dt;
+        extend(me, 'unarmed', 2 * dt);
+        if (p.on < this.rest - .25) me.queued = unpress(me.queued, 1);                        // a key pressed twice by accident doesn't end it
+        if ((p.beat -= dt) <= 1e-9) p.beat = this.shot(g, me) ? p.beat + this.every : 0;
+      },
+      shot(g, me) {                                        // one, if he can and somebody is there
+        if (me.fx.lull || me.fx.grind || helpless(me)) return false;
+        const { tagged, heavy } = me.fx, all = bodies(me.foe).filter(f => inSight(f) && touches(me, f) && dist(me, f) < this.range + f.r), to = all.find(f => tagged && tagged.at === f) || all.sort((a, b) => dist(me, a) - dist(me, b))[0];
+        if (!to) return false;
+        const hit = blow({ share: this.share, s: this, i: 1 }), { dmg } = this;
+        if (tagged && tagged.at === to) tagged.t = this.mark;
+        if (heavy) heavy.t = this.slows; else lend(me, 'heavy', this.slows, { ms: this.ms });
+        sent(g, me, to, hit);
+        shoot(g, me, angle(me, to), { to, speed: this.speed, range: 5000, r: 11, homing: true, look: 'bolt', hit: f => { if (land(g, me, f, dmg, hit) || (hit.dodged && !hit.missed)) me.c.passive.fire(g, me, f, hit); } });
+        return true;
+      } };
+    const cease = { ...purge, name: 'Cease Fire', again: true, eager: true, cost: 0, now: null, needs: ({ foe: me }) => me.fx.purge.on > purge.rest - 1e-9, fire(g, me) { delete me.fx.purge; refit(me); me.cd[1] = Math.max(me.cd[1], purge.gap); } };
+
+    // To where whoever E has caught will land, or is held. A player who taps the key and the bots aim there by themselves
+    const put = (me, p) => me.fx.toss ? me.fx.toss.to : p;
+
+    // R. The second press may come at any time: it's kept until they're low enough
+    const over = me => { const { at: f, slow } = me.fx.drill; for (const k of ['drill', 'mercy']) delete me.fx[k]; if (f) delete f.fx.doom; if (slow) slow.t = 0; };
+    const drill = { name: 'Fear Beyond Death', cd: atR(100, 85, 70), cost: 100, cast: .5, lasts: me => !!me.fx.drill && !!me.fx.drill.at, aim: 'line', range: 2500, w: 80, speed: 3200, dmg: atR(100, 225, 350) + .5 * bonus, put, brings: ['tick'],
+      kill: .25, time: 4, slow: .75, lull: .8, fly: 3000, most: .375, grind: 1.5, reel: 1,
+      desc: 'Fire a drill at the first enemy in its way: {dmg} damage. For {time}s you see them, and the more health they\'re missing the slower they walk. Press again, and once they\'re below {kill%} health you reel them in and kill them, whatever they do. It does so by itself when the time is up.',
+      power(me, foe) { return this.dmg + this.kill * foe.max / through(foe, me, this); },          // with both presses
+      now: me => me.fx.drill && (me.cast && during[me.cast.i] || mercy),
+      line: me => me.c.skills[3].rank && (!me.cd[3] || me.fx.drill) ? drill.kill : 0,
+      begin(g, me, c) { c.from = { x: me.x, y: me.y }; extend(me, 'lull', this.lull); give(me, 'drill', Infinity); },
+      fire(g, me, c) {
+        const s = this, e = me.fx.drill, miss = () => { if (me.fx.drill === e) over(me); };
+        shoot(g, me, c.a, { from: c.from, src: c, speed: s.speed, range: s.range, r: s.w, look: 'bore', over: miss, stop: miss, hit(f) {
+          const hit = { ...by(c), leaves: 1 };
+          if (!land(g, me, f, s.dmg, hit)) return over(me);
+          tag(me, f);
+          Object.assign(e, { at: f, c, slow: control(g, f, 'slow', s.time, Math.min(s.slow, 1 - f.hp / f.max), hit) && f.slows.at(-1) });
+          extend(f, 'revealed', s.time);
+          give(f, 'doom', s.time, s.kill).end = () => { e.late = true; };
+          if (f.hp <= 1) give(me, 'mercy', Infinity);      // it would have killed them
+        } });
+      },
+      run(g, me, e) {                                      // every step
+        const { at: f, chain, slow, pull } = e;
+        if (me.fx.grind && !me.cast) me.cast = { s: channel, i: 3, a: me.face, face: me.face, foe: me.foe, x: me.x, y: me.y, t: me.fx.grind.t };
+        if (pull && f.fx.pin !== e.pin && f.fx.ghost) { delete f.fx.ghost; pull.to = { x: me.x, y: me.y }; }      // they've got rid of it, and only slide on to there
+        else if (pull && me.fx.grind && !f.dash && dist(me, f) > me.r + f.r + 5) { dash(f, 0, 0, Math.max(.05, me.fx.grind.t - .3), { to: me, gap: me.r + f.r }); e.pull = f.dash; }      // a jump that couldn't be stopped has taken them out of it
+        if (!f || e.held) return;
+        if (slow) slow.v = Math.min(this.slow, 1 - f.hp / f.max);
+        if (f.hp <= 0 || (chain && !g.shots.includes(chain))) return over(me);       // a wall has stopped it, or they can't be touched
+        if (chain) return;
+        const low = f.hp < this.kill * f.max && canTarget(f);
+        if (low && (me.fx.mercy || e.late)) this.chains(g, me, e); else if (!f.fx.doom) over(me);
+      },
+      chains(g, me, e) { const d = dist(me, e.at); e.chain = shoot(g, me, angle(me, e.at), { to: e.at, src: e.c, speed: Math.max(this.fly, d / this.most), range: 5000, r: 11, homing: true, look: 'chains3', hit: f => this.take(g, me, f, e) }); },
+      take(g, me, f, e) {
+        const s = this, hit = by(e.c), stay = s.grind + .1, reel = (t, gap, end) => { dash(f, 0, 0, t, { to: me, gap, end }); e.pull = f.dash; };
+        e.held = true;
+        if (f.dash && f.dash.firm) return void after(g, 0, () => s.take(g, me, f, e));                       // it waits for that
+        if (f.hp <= 0 || !control(g, f, 'pin', stay, 0, hit)) return over(me);
+        e.pin = f.fx.pin;
+        give(f, 'ghost', stay, 1);                         // nobody else can do anything to them
+        cancelAttack(me);
+        reel(s.reel, me.r + f.r, () => reel(s.grind - s.reel, me.r));
+        lay(g, me, { look: 'grinder', x: f.x, y: f.y, t: s.grind, to: f, speed: 1e5 });
+        Object.assign(give(me, 'grind', s.grind), { shut: true, end() {
+          const dies = !f.fx.undying;
+          if (f.fx.pin === e.pin) { for (const k of ['pin', 'ghost']) delete f.fx[k]; if (hurt(g, f, me, f.hp, { ...hit, type: 'true', final: true, sure: true, dooms: dies, leaves: 1 }) && dies) say(g, f, 'Executed', '#ffe08a', 20); }
+          over(me);
+        } });
+      } };
+    const channel = { name: 'Mercy', cast: drill.grind, again: true, walk: true, quiet: true, aim: 'self', fire() {} };
+    const mercy = { ...drill, name: 'Mercy', again: true, eager: true, mid: true, amid: true, frees: true, silent: true, quiet: true, cast: 0, cost: 0, aim: 'self', put: null, begin: null, now: null, needs: ({ foe: me }) => !me.fx.mercy && !me.fx.grind,
+      desc: 'As soon as they\'re below {kill%} health you reel them in and kill them.', type: 'true', power: (me, foe) => foe.hp < drill.kill * foe.max ? foe.hp : 0, fire(g, me) { give(me, 'mercy', Infinity); } };
+    const during = { '-1': { ...mercy, amid: -1 }, 3: { ...mercy, amid: 3 } };             // also in the middle of an item and of the first press
+
+    return {
+      name: 'Urgot', color: '#9aa84f', ranged: 2500, recalls: true,          // Q and R pressed during E both come after it
+      weapon: [['M8 9 41 6', 3.5, '#c4cdd7'], ['M8 13 43 11', 3.5], ['M8 17 41 16', 3.5, '#c4cdd7'], ['M7-14 25-17', 7], ['M25-24 25-10', 3], [[25, -17, 4], 2, '#c9e265']],
+      tip: 'A tank with a gun on every leg. Throw them behind you, walk around them so that every leg gets its turn, and finish them off with the drill.',
+      passive: flames,
+      auras: [['mercy', '#c9e265', 4]], brands: [['doom', '#c9e265']],
+      setup(me) { me.legs = Array.from({ length: flames.legs }, (_, n) => ({ a: n * TAU / flames.legs, wait: 0 })); },
+      tick(g, me, dt) {
+        if (me.fx.drill) drill.run(g, me, me.fx.drill);
+        if (thief) return;
+        for (const l of me.legs) l.wait = Math.max(0, l.wait - dt);
+        if (me.fx.purge) me.c.skills[1].run(g, me, me.fx.purge, dt);
+      },
+      far: me => me.fx.purge ? purge.far : 0,
+      swing: (g, me) => ({ even: true, then: (f, hit) => hit.missed || me.c.passive.fire(g, me, f, hit) }),
+      skills: [
+        { name: 'Corrosive Charge', cd: atQ(10, 9.5, 9, 8.5, 8), cost: 70, cast: .25, aim: 'spot', area: true, range: 800, r: 210, fly: .3, fuse: .3, delay: .6, lull: .3, dmg: atQ(25, 70, 115, 160, 205) + .7 * ad, slow: atQ(.45, .5, .55, .6, .65), time: 1.25, put,
+          desc: 'Throw a canister that explodes {delay}s later: {dmg} damage to everyone around it, and they walk {slow%} slower for {time}s.',
+          begin(g, me, c) {
+            const { cast, delay, r } = this, t = cast + delay;
+            extend(me, 'lull', this.lull);
+            c.at = lay(g, me, { look: 'canister', x: c.x, y: c.y, t, by: c, go: f => { const hit = by(c); if (!land(g, me, f, this.dmg, hit)) return; tag(me, f); control(g, f, 'slow', this.time, this.slow, hit); } });
+            after(g, t, () => { if (!c.lost) show(g, 'blast', .35, { x: c.x, y: c.y, r, side: me.side }); });
+          },
+          fire(g, me, c) {
+            const way = Math.max(1, dist(me, c));
+            shoot(g, me, angle(me, c), { src: c, speed: way / this.fly, range: way, r: 20, gear: true, look: 'lobbed', lob() {}, stop() { c.lost = true; g.things = g.things.filter(o => o !== c.at); } });
+          } },
+        purge,
+        { name: 'Disdain', cd: atE(16, 15.5, 15, 14.5, 14), cost: atE(60, 70, 80, 90, 100), cast: .45, aim: 'line', area: true, moves: true, flees: true, range: 450, r: 100, speed: 1200, dmg: atE(90, 120, 150, 180, 210) + bonus, shield: atE(55, 75, 95, 115, 135) + 1.35 * bonus + .135 * plus.hp,
+          time: 4, stun: 1.5, wait: .25, throw: 100, air: .5, lull: 1.5, missed: 1.25,
+          desc: 'Get a shield of {shield} for {time}s and dash. The first enemy you run into takes {dmg} damage, is stunned for {stun}s and thrown over your head, to behind you. An edge stops you.',
+          joins(me, at, a) { const { way } = pushed(me, a, this.range); return { s: { lines: [Array.from({ length: 34 }, (_, n) => { const b = (n - 8 - (n > 16)) * TAU / 32; return [(n > 16 ? 0 : way) + Math.cos(b) * this.r, Math.sin(b) * this.r]; })] }, x: me.x, y: me.y, a }; },
+          begin(g, me) { shield(g, me, 'disdain', this.shield, this.time); extend(me, 'lull', this.lull); },
+          fire(g, me, c) {
+            if (me.fx.air) return;
+            const s = this, speed = s.speed + speedOf(me), { way } = pushed(me, c.a, s.range), miss = () => { if (!c.on && me.fx.lull) me.fx.lull.t -= s.lull - s.missed; };
+            tell(me, 'moved', g);
+            dash(me, c.a, speed, way / speed, { by: c, r: s.r, bumps: true, hit: f => { c.on = f; s.seize(g, me, f, c); }, end: miss, stop: miss });
+          },
+          seize(g, me, f, c) {
+            const s = this, hit = by(c), way = () => pushed(f, angle(f, me), dist(f, me) + s.throw);
+            me.face = angle(me, f);
+            dash(me, 0, 0, s.wait);                        // he stands there while he throws them
+            if (land(g, me, f, s.dmg, hit)) tag(me, f);
+            if (!control(g, f, 'stun', s.stun, 0, hit)) return;
+            if (!immune(f, 'air')) give(me, 'toss', s.wait + s.air).to = way();
+            after(g, s.wait, () => { const far = Math.max(1, way().way); if (!shove(g, f, angle(f, me), far, far / s.air, hit)) delete me.fx.toss; });
+          } },
+        drill,
+      ] };
+  },
+  looks: {
+    lobbed(ctx, o) {                                       // higher in the middle of its way
+      const up = 1 + 1.2 * Math.sin(Math.PI * clamp(o.life * o.speed / o.range, 0, 1));
+      ctx.scale(up, up); ctx.rotate(o.life * 12);
+      for (const [w, color] of [[38, ctx.strokeStyle], [24, '#c9e265']]) { ctx.lineWidth = w; ctx.strokeStyle = color; ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(12, 0); ctx.stroke(); }
+    },
+    // The place it hits, from the press on. It fills up until it explodes
+    canister(ctx, { t, T, s: { r, fuse } }) {
+      const ring = r => { ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); };
+      ctx.globalAlpha = .12; ring(r); ctx.fill(); ctx.globalAlpha = .28; ring(r * (1 - t / T)); ctx.fill();
+      ctx.globalAlpha = 1; ctx.lineWidth = 7; ring(r); ctx.stroke();
+      if (t > fuse) return;
+      ctx.fillStyle = '#c9e265'; ctx.lineWidth = 6; ring(20); ctx.fill(); ctx.stroke();
+    },
+    bore(ctx, { a, life }) {                               // as wide as it hits. Its thread turns
+      ctx.rotate(a); ctx.lineWidth = 8; ctx.fillStyle = '#c4cdd7';
+      ctx.beginPath(); for (const [x, y] of [[78, 0], [-45, 72], [-72, 40], [-72, -40], [-45, -72]]) ctx.lineTo(x, y); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); for (let n = 0; n < 4; n++) { const x = -45 + (n / 4 + life * 7) % 1 * 100, w = (78 - x) * .55; ctx.moveTo(x, -w); ctx.lineTo(x + 16, w * .75); } ctx.stroke();
+      ctx.globalAlpha = .4; ctx.lineWidth = 20; ctx.beginPath(); ctx.moveTo(-90, 0); ctx.lineTo(-230, 0); ctx.stroke();
+    },
+    chains3(ctx, { x, y, owner }) {
+      const a = Math.atan2(owner.y - y, owner.x - x), far = Math.hypot(owner.x - x, owner.y - y);
+      ctx.rotate(a); ctx.lineWidth = 9; ctx.setLineDash([20, 13]);
+      for (const k of [-1, 0, 1]) { ctx.beginPath(); ctx.moveTo(0, k * 26); ctx.lineTo(far, k * 8); ctx.stroke(); }
+    },
+    // While he reels them in: the same chains, and the teeth waiting for them
+    grinder(ctx, o, g) {
+      LOOKS.chains3(ctx, o);
+      const { x, y, owner } = o, far = Math.hypot(owner.x - x, owner.y - y);
+      ctx.setLineDash([]); ctx.translate(far, 0); ctx.rotate(g.t * 9); ctx.lineWidth = 12; ctx.strokeStyle = '#c9e265';
+      for (let n = 0; n < 8; n++) { ctx.rotate(TAU / 8); ctx.beginPath(); ctx.moveTo(owner.r + 6, 0); ctx.lineTo(owner.r + 30, 14); ctx.stroke(); }
+    },
+  },
+  brain: {
+    spacing: ({ me, foe }) => me.fx.purge || me.cd[1] < 1 && me.c.skills[1].rank ? 220 : foe.c.ranged ? 300 : 430,
+    // Round them, so that the next leg gets its turn. Only while something of his gets there: W, or his next attack
+    footwork: k => k.d < 600 && (k.me.fx.purge || k.me.atkCd > .1) && legSpot(k, clamp(k.d, 140, k.me.fx.purge ? 260 : 400), BRAINS.urgot.spacing(k)),
+    // What W, Q and two legs bring while the drill is in them, before armor
+    soon({ me, foe }) { const [q, w] = me.c.skills, { passive: p } = me.c; return (w.rank ? 8 * w.dmg : 5 * me.c.ad) + (me.cd[0] < 2 ? q.dmg : 0) + 2 * (p.dmg + p.part * foe.max); },
+    cast(k) {
+      const { me, foe } = k, [q, , e, r] = me.c.skills, { purge, toss, drill } = me.fx, slowed = amount(foe, 'slow') > .25, held = toss || k.held > .5;
+      if (drill) { if (k.ready(3)) return k.use(3); }      // at once: it waits by itself
+      else if (k.ready(3)) {                               // when it can't miss, or needs nothing else to kill, or before he dies with it
+        const sure = held || slowed;
+        if (k.far(3) < (sure ? 1100 : 800) && (k.kills(3, r.power(me, me.foe) + (sure && this.soon(k))) || k.hp < .3 && (sure || k.d < 330))) return k.use(3, r.put(me, k.aim(3)));
+      }
+      if (k.ready(2) && !foe.fx.parry && k.far(2) < e.range + e.r + (slowed ? 40 : -20)) return k.use(2, k.aim(2));
+      if (k.ready(1) && !purge && k.d < 500) return k.use(1);
+      if (k.ready(1) && purge && k.d - 520 > 400 * purge.t) return k.use(1);                               // they can't get there any more: the sooner it's over the sooner it's back
+      if (k.ready(0) && (held || k.far(0) < q.range * .95) && (toss || me.cd[2] > .6 || !e.rank || k.d > 620)) return k.use(0, q.put(me, k.aim(0)));
+    },
+    thief: { cast: k => k.ready(3) && (k.me.fx.drill || (k.far(3) < 1100 && (k.held > .4 || amount(k.foe, 'slow') > .25 || k.d < 330) && k.kills(3, k.me.c.skills[3].power(k.me, k.me.foe) + 250))) && k.use(3, k.aim(3)) },
+  },
+});
+
+// Udyr, patch 26.24. The numbers, their sources and what's in doubt: research\champs\udyr.md
+champion('udyr', {
+  base: { hp: [664, 92], hp5: [6, .75], mp: [271, 50], mp5: [7.5, .45], armor: [31, 4.7], mr: [32, 2.05], ad: [62, 4], as: [.65, .03], speed: 350, range: 125, windup: .198, feet: 35 },
+  order: 'QRWEQQQEQ',
+  kit: ({ level, even, bonus, ap, plus, form, atQ, atW, atE, atR, thief }) => {
+    // On him   claw, mantle, stampede, tempest: the stance he's in, v: strong attacks left in it. In stampede it's 1, or 2 once it's awakened     waking: he can awaken it, once he has had time to see that he's in it     spirit: seconds until he can awaken one again
+    //   zeal: attacks left that are faster after any press     wilding: Q's attack speed and damage, v: 1 if it's awakened     lightning: attacks left that call it     gallop: E's speed when it began, surge: what awakening adds to that     pounce: on his way
+    // On the enemy   trampled: E can't stun them yet
+    const STANCES = ['claw', 'mantle', 'stampede', 'tempest'], COLORS = ['#ffd23f', '#7fd957', '#ff9d42', '#a5eaff'], cost = 41 - level;
+    const spirit = { name: 'Bridge Between', cd: (level < 6 ? 50 : level < 11 ? 40 : level < 16 ? 30 : 20) * 100 / (100 + Math.min(500, plus.uh)), from: .3, until: 5.25, window: 5, gap: 1.5, gap2: .5, seal: .25, swings: 2, time: 4, quick: .3, back: .05, least: 1,
+      desc: 'All four skills are stances, and a press shuts the others for {gap}s. Press the same key again within {window}s to awaken it: everything once more, stronger and for free. After every press {swings} attacks are {quick%} faster, and each that hits takes {back%} off this cooldown.' };
+    const enter = (g, me, n, c) => {
+      const { fx } = me, awakens = !!c.s.again;
+      STANCES.forEach((k, i) => { delete fx[k]; if (i !== n && !thief) me.cd[i] = Math.max(me.cd[i], awakens ? spirit.gap2 : spirit.gap); });
+      give(me, STANCES[n], thief ? spirit.until : Infinity, n === 2 ? awakens + 1 : spirit.swings).by = c;
+      if (awakens) delete fx.waking; else give(me, 'waking', spirit.until);
+      if (thief) return;
+      fx[STANCES[n]].stats = { form: n + 1, steal: (me, e) => n === 1 && e.v ? c.s.steal : 0 };
+      give(me, 'zeal', spirit.time, spirit.swings).stats = { as: spirit.quick };
+      refit(me);
+      if (awakens) { me.spirit = spirit.cd; tell(me, 'ult', g); } else fx.waking.end = () => { me.cd[n] = Math.max(me.cd[n], spirit.seal); };      // so that a press that comes too late to awaken it doesn't start it over
+    };
+    const stance = n => ({ cd: 6, cost, cast: 0, aim: 'self', mid: true, time: 4,
+      now: me => me.fx.waking && me.fx[STANCES[n]] && me.fx.waking.t <= spirit.until - spirit.from && !(me.spirit >= .25) && awake[n],
+      lit: me => me.fx[STANCES[n]] && COLORS[n] });
+    const awaken = { name: 'Awaken', cd: 0, cost: 0, again: true, eager: true, ult: true, now: null, needs: foe => !(foe.foe.spirit > 0) };
+
+    const claw = { ...stance(0), name: 'Wilding Claw', cost: 20, far: 50, quick: atQ(.2, .32, .44, .56, .68, .8), dmg: atQ(6, 12, 18, 24, 30, 36) + .2 * bonus + atQ(.01, .012, .014, .016, .018, .02) * plus.hp, share: atQ(.03, .04, .05, .06, .07, .08) + .00035 * bonus,
+      quick2: even(.2, .7), share2: even(.02, .04) + .00015 * bonus + .00001 * plus.hp, bolts: 6, beat: .2, bolt: even(.015, .03) + .00006 * ap,
+      desc: 'For {time}s you attack {quick%} faster, and every attack deals {dmg} more. The next two reach further and also deal {share%} of the enemy\'s max health. Awakened: {quick2%} faster still, and two attacks call {bolts} strikes of lightning each, every one for {bolt%} of their max health as magic damage.',
+      power(me, foe) { return 2 * (this.dmg + this.share * foe.max); },
+      fire(g, me, c) { enter(g, me, 0, c); lend(me, 'wilding', this.time, { as: this.quick }); } };
+    const mantle = { ...stance(1), name: 'Iron Mantle', shield: atW(45, 65, 85, 105, 125, 145) + .5 * bonus + .4 * ap, share: atW(.02, .023, .026, .029, .032, .035), steal: atW(.15, .16, .17, .18, .19, .2), back: .012, more: .08 * ap,
+      shield2: even(20, 150) + atW(45, 65, 85, 105, 125, 145) + bonus + .65 * ap, share2: .08, part: .5, beat: .25, twice: 2,
+      desc: 'A shield of {shield} plus {share%} of your max health for {time}s. The next two attacks heal you for {steal%} of their damage and {back%} of your max health. Awakened: another shield on top, {shield2} plus {share2%}, half of that as healing over {time}s, and the two attacks heal twice as much.',
+      fire(g, me, c) { enter(g, me, 1, c); shield(g, me, 'mantle', this.shield + this.share * me.max, this.time); } };
+    const stampede = { ...stance(2), name: 'Blazing Stampede', steady: 'pounce', fast: atE(.25, .31, .37, .43, .49, .55) + .0005 * bonus, rest: .3, fade: 1.4, stun: .75, lock: atE(6, 5.6, 5.2, 4.8, 4.4, 4), fast2: even(.3, .4) + .001 * bonus, firm: 1.5, far: 75,
+      desc: 'You\'re {fast%} faster for {time}s, soon less, and walk through people. Your attack jumps at the enemy and stuns them for {stun}s, whatever they do to you, but not again within {lock}s. Awakened: {fast2%} faster still, nothing holds or slows you for {firm}s, and you jump further.',
+      fire(g, me, c) { enter(g, me, 2, c); give(me, 'gallop', this.time, this.fast); give(me, 'drift', this.time); } };
+    const storm = { ...stance(3), name: 'Wingborne Storm', ult: thief ? undefined : false, late: !thief, brings: ['swing'], burns: true, type: 'magic', area: true, r: 370, edge: true, beat: .5, dmg: atR(10, 18, 26, 34, 42, 50) + .175 * ap, slow: atR(.15, .18, .21, .24, .27, .3), pulse: even(10, 40) + .35 * ap,
+      share: even(.01, .0175) + .00004375 * ap, slow2: .05, find: 1300, lost: 1, pace: level < 4 ? 110 + .01 * even(-50, 250) : level < 17 ? 110 + .5 * even(-50, 250) : even(-50, 250),
+      desc: 'A blizzard goes with you for {time}s: {dmg} magic damage every {beat}s, and it slows by {slow%}. The next two attacks deal {pulse} more to everyone in it. Awakened: it leaves you and goes after the enemy, starts over and also deals {share%} of their max health every time.',
+      power(me, foe) { return 4 * this.dmg + 2 * this.pulse; },
+      fire(g, me, c) { enter(g, me, 3, c); calm(g, me); whirl(g, me, c, { look: 'blizzard', to: me, speed: Infinity }, this.slow, () => this.dmg); } };
+    // Where he is, or where it goes by itself. It hurts at once and then every beat, and slows all the time. It's over a moment early, or it would hurt once more just then
+    const calm = (g, me) => { g.things = g.things.filter(o => o.owner !== me || o.look !== 'blizzard'); };
+    const whirl = (g, me, c, look, slow, dmg) => {
+      const half = c.s.beat / 2, it = lay(g, me, { x: me.x, y: me.y, t: c.s.time - .02, by: c, beat: half, next: 0, ...look, go(foe) {
+        const hit = by(c);
+        control(g, foe, 'slow', .3, slow, hit);
+        if (Math.round((it.T - it.t) / half) % 2 === 0) land(g, me, foe, dmg(foe), hit);
+      } });
+      return it;
+    };
+
+    const awake = [
+      { ...claw, ...awaken, type: 'magic', area: true,
+        power(me, foe) { return 2 * this.bolts * this.bolt * foe.max; },
+        fire(g, me, c) { enter(g, me, 0, c); lend(me, 'wilding', this.time, { as: this.quick + this.quick2 }).v = 1; give(me, 'lightning', this.time, spirit.swings); } },
+      { ...mantle, ...awaken, steal: mantle.steal * mantle.twice,
+        fire(g, me, c) {
+          enter(g, me, 1, c);
+          const { time, beat, part } = this, all = this.shield2 + this.share2 * me.max;
+          shield(g, me, 'pelt', all, time);
+          give(me, 'mending', time);
+          for (let t = beat; t <= time; t += beat) after(g, t, () => heal(g, me, all * part * beat / time));
+        } },
+      { ...stampede, ...awaken,
+        fire(g, me, c) { stampede.fire(g, me, c); give(me, 'surge', this.firm, this.fast2); give(me, 'immune', this.firm); } },
+      { ...storm, ...awaken,
+        fire(g, me, c) {
+          const { find, lost, pace } = this;
+          let gone = 0;
+          enter(g, me, 3, c);
+          calm(g, me);
+          me.fx.tempest.at = whirl(g, me, c, { look: 'windstorm', speed: pace, fly(dt) { const { foe } = me; gone = canSee(foe) ? 0 : gone + dt; this.to = gone < lost && dist(this, foe) < find ? foe : me; } }, this.slow + this.slow2, foe => this.dmg + this.share * foe.max);
+        } },
+    ];
+
+    // What attacks do besides, while Q lasts. strong: one of the two in that stance
+    const rake = (g, me, foe, strong) => {
+      const { wilding } = me.fx, dmg = (wilding ? claw.dmg : 0) + (strong ? claw.share + (wilding && wilding.v ? claw.share2 : 0) : 0) * foe.max;
+      if (dmg) hurt(g, foe, me, dmg, { how: 'proc', type: 'physical', s: claw, i: 0, basic: true, blast: true, ult: false });
+    };
+
+    return {
+      name: 'Udyr', color: form ? COLORS[form - 1] : '#a89b88',
+      weapon: [
+        [[[15, -13, 5], 2, '#6d5f50'], [[15, 13, 5], 2, '#6d5f50']],
+        [-1, 1].flatMap(k => [[12, 32, 21], [16, 35, 14], [20, 33, 7]].map(([y, x, to]) => [`M${y === 20 ? 8 : 14} ${k * (y - 1)}Q${x - 8} ${k * (y + 1)} ${x} ${k * to}Q${x - 6} ${k * (y - 5)} ${y === 20 ? 10 : 15} ${k * (y - 6)}Z`, 1.2, COLORS[0]])),
+        [['M-30 17Q-40 0-30-17L-23-13Q-31 0-23 13Z', 2, COLORS[1]], ...[-1, 1].flatMap(k => [[`M19 ${19 * k}L25 ${25 * k}Q7 ${42 * k}-15 ${32 * k}L-11 ${24 * k}Q6 ${32 * k} 19 ${19 * k}Z`, 2, COLORS[1]], [[15, 13 * k, 5], 2, COLORS[1]]])],
+        [-1, 1].map(k => [`M9 ${k * 17}Q25 ${k * 25} 39 ${k * 7}Q26 ${k * 13} 15 ${k * 8}Z`, 1.5, COLORS[2]]),
+        [-1, 1].map(k => [`M4 ${k * 18}Q2 ${k * 34}-22 ${k * 38}L-15 ${k * 31}-27 ${k * 30}-18 ${k * 25}-28 ${k * 22}Q-14 ${k * 21}-8 ${k * 17}Z`, 1.5, COLORS[3]]),
+      ][form || 0],
+      tip: 'Fighter with four stances. Change them all the time, use both strong attacks of each, and press a key again to awaken it.',
+      passive: spirit, ult: { name: 'an awakened skill', dmg: true, area: true, rank: 1 },
+      auras: [['lightning', '#fff3a6', 4], ['surge', COLORS[2], 3]], brands: [['trampled', COLORS[2]]],
+      pips: ({ fx, foe }) => fx.stampede ? [foe.fx.trampled ? 0 : 1, 1, COLORS[2], true] : [0, 1, 3].filter(n => fx[STANCES[n]]).map(n => [fx[STANCES[n]].v, spirit.swings, COLORS[n], true])[0],
+      bar: me => { const full = Math.max(0, 1 - me.spirit / spirit.cd); return [full, 1, full < .8 ? '#e8edf2' : full < 1 ? '#ffd23f' : '#ff4d3d']; },
+      setup(me) { me.spirit = 0; },
+      tick(g, me, dt) {
+        const { gallop, surge } = me.fx, { rest, fade, time } = stampede;
+        me.spirit = Math.max(0, me.spirit - dt);
+        if (gallop) give(me, 'haste', .1, gallop.v * (1 - (1 - rest) * Math.min(1, (time - gallop.t) / fade)) + (surge ? surge.v : 0));
+      },
+      far: ({ fx, foe }) => fx.claw && fx.claw.v ? claw.far : fx.stampede && fx.stampede.v > 1 && !foe.fx.trampled ? stampede.far : 0,
+      start(g, me, foe) {
+        if (!me.fx.stampede || foe.fx.trampled) return;
+        const T = windupOf(me);
+        give(me, 'pounce', T + .1);
+        if (!me.fx.root && !me.fx.ground && !me.fx.stuck) { tell(me, 'moved', g); dash(me, angle(me, foe), 0, T, { to: foe, gap: me.r + foe.r }); }
+        return { far: Infinity };                          // wherever they go meanwhile
+      },
+      swing(g, me) {
+        const { zeal, pounce } = me.fx;
+        delete me.fx.pounce;
+        if (zeal && !--zeal.v) { delete me.fx.zeal; refit(me); }
+        return { then(foe, hit) {
+          const { lightning, claw: q, mantle: w, tempest: r } = me.fx, strong = e => !!e && e.v > 0 && !!e.v--;
+          if (zeal && me.spirit > spirit.least) me.spirit = Math.max(0, me.spirit - spirit.back * spirit.cd);
+          rake(g, me, foe, strong(q));
+          if (strong(lightning)) {
+            const c = { s: awake[0], i: 0 };
+            for (let n = 0; n < claw.bolts; n++) after(g, n * claw.beat, () => { if (land(g, me, foe, claw.bolt * foe.max, by(c))) { const a = Math.random() * TAU; show(g, 'streak', .15, { from: { x: foe.x + Math.cos(a) * 170, y: foe.y + Math.sin(a) * 170 }, to: { x: foe.x, y: foe.y }, side: me.side }); } });
+            if (!lightning.v) delete me.fx.lightning;
+          }
+          if (strong(w)) { heal(g, me, (mantle.back * me.max + mantle.more) * (w.by.s.again ? mantle.twice : 1)); if (!w.v) refit(me); }
+          if (strong(r)) {
+            const at = r.at && r.at.t > 0 ? { x: r.at.x, y: r.at.y } : { x: me.x, y: me.y };
+            show(g, 'ring', .3, { ...at, r: storm.r + foe.r, side: me.side });
+            for (const f of caught(me, storm, at)) land(g, me, f, storm.pulse, { ...by(r.by), how: 'skill' });
+          }
+          if (pounce) { control(g, foe, 'stun', stampede.stun, 0, hit); give(foe, 'trampled', stampede.lock); }
+        } };
+      },
+      again(g, me, foe) { rake(g, me, foe); },
+      skills: [claw, mantle, stampede, storm],
+    };
+  },
+  brain: {
+    guess: [3],
+    spacing: () => 0,
+    cast: k => {
+      const { me } = k, { fx } = me, near = k.d < k.reach + 40, first = i => k.ready(i) && !form(me, i).again, second = i => k.ready(i) && form(me, i).again;
+      const left = fx.stampede ? !me.foe.fx.trampled : [fx.claw, fx.mantle, fx.tempest].some(e => e && e.v > 0);      // something to attack with before the next stance
+      if (second(1) && k.hp < .5) return k.use(1);
+      if (second(0) && near && (!fx.claw.v || fx.waking.t < 1)) return k.use(0);
+      for (const i of [2, 3]) if (second(i) && k.d > 300 && k.foeHp < .35) return k.use(i);      // they mustn't get away now. Otherwise it's worth more on Q
+      if (near && left && !fx.blind) return;
+      if (first(2) && k.d > 300 && k.d < 900) return k.use(2);
+      if (first(0) && near) return k.use(0);
+      if (first(1) && near) return k.use(1);
+      if (first(3) && k.d < 400) return k.use(3);
+      if (first(2) && near && !me.foe.fx.trampled) return k.use(2);
+    },
+    escape: (k, soon) => soon < .5 && k.ready(1) && !form(k.me, 1).again && k.use(1),
+    thief: { cast: k => k.ready(3) && (form(k.me, 3).again ? k.me.fx.waking.t < 1.3 || k.d > 420 : k.d < 380) && k.use(3) },      // the storm once the blizzard is over
+  },
+  looks: {
+    // Snow that goes round and round, as wide as it hits, and how long it still does
+    flurry(c, { t, T, by: { s }, owner: { foe } }, turns, thick) {
+      const r = s.r + foe.r, team = c.strokeStyle;
+      c.globalAlpha = .1; circle(c, 0, 0, r); c.fill();
+      c.strokeStyle = '#d5f5ff'; c.lineWidth = thick;
+      for (let n = 0; n < 12; n++) { const a = turns + n * 2.4, far = r * (.2 + n * .064); c.globalAlpha = .75 - n * .04; c.beginPath(); c.arc(0, 0, far, a, a + 90 / far + .25); c.stroke(); }
+      c.strokeStyle = team; c.globalAlpha = .7; c.lineWidth = 5; circle(c, 0, 0, r); c.stroke();
+      c.globalAlpha = 1; c.lineWidth = 13; c.beginPath(); c.arc(0, 0, r, -TAU / 4, TAU * (t / T - .25)); c.stroke();
+    },
+    blizzard(c, o, g) { LOOKS.flurry(c, o, g.t * 2.5, 7); },
+    windstorm(c, o, g) {
+      LOOKS.flurry(c, o, g.t * 6, 12);
+      c.globalAlpha = .9; c.fillStyle = '#d5f5ff'; circle(c, 0, 0, 30); c.fill(); c.globalAlpha = 1; c.strokeStyle = '#fff'; c.lineWidth = 6; circle(c, 0, 0, 46); c.stroke();
+    },
+  },
+});
+
+// Kennen, patch 26.24. The numbers, their sources and what's in doubt: research\champs\kennen.md
+// His effects   ball: he's a ball of lightning, struck: whom it has hit already     quick: he attacks faster after that     maelstrom: his storm     On the enemy   jolt: that many marks     dazed: three of them have stunned them not long ago
+// His numbers   sparks: how many attacks towards the strong one     strong: 1 if the last attack that landed was one
+champion('kennen', {
+  base: { hp: [580, 98], hp5: [5.5, .65], mp: [200, 0], mp5: [50, 0], armor: [29, 4.95], mr: [30, 1.3], ad: [48, 3.75], as: [.625, .034, .69], speed: 335, range: 550, windup: .2, feet: 30, body: 55, suits: 'magic' },
+  order: 'QWEQQRQWQ',
+  kit: ({ ap, bonus, plus, atQ, atW, atE, atR, thief }) => {
+    const yellow = '#e9ef5e', marks = { name: 'Mark of the Storm', most: 3, time: 6, stun: 1.25, again: .5, within: 6, back: 25,
+      desc: 'Every skill that hurts the enemy leaves a mark on them for {time}s. The third one stuns them for {stun}s and gives you {back} energy. If you stunned them like that less than {within}s ago it\'s only {again}s.' };
+    // One more mark on somebody he has just hurt
+    const mark = (g, me, foe, hit) => {
+      const n = amount(foe, 'jolt') + 1, { dazed } = foe.fx;
+      if (n < marks.most) return give(foe, 'jolt', marks.time, n);
+      delete foe.fx.jolt;
+      give(foe, 'dazed', marks.within);
+      if (!thief) restore(me, marks.back);
+      if (canSee(foe)) show(g, 'ring', .35, { x: foe.x, y: foe.y, r: 120, side: me.side });
+      control(g, foe, 'stun', dazed ? marks.again : marks.stun, 0, hit);
+    };
+    const zap = (g, me, foe, dmg, hit) => { const hurts = land(g, me, foe, dmg, hit); if (hurts) mark(g, me, foe, hit); return hurts; };
+    const streak = (g, me, from, foe) => canSee(foe) && show(g, 'streak', .2, { from, to: { x: foe.x, y: foe.y }, side: me.side });
+
+    const shuriken = { name: 'Thundering Shuriken', cd: atQ(7, 6.25, 5.5, 4.75, 4), cost: atQ(60, 55, 50, 45, 40), cast: .175, aim: 'line', range: 1050, w: 50, speed: 1700, type: 'magic', dmg: atQ(75, 125, 175, 225, 275) + .75 * ap,
+      desc: 'Throw a star of lightning that deals {dmg} magic damage to the first enemy it meets and leaves a mark on them.',
+      fire(g, me, c) { bolt(g, me, c, 'star', f => zap(g, me, f, this.dmg, by(c))); } };
+
+    // The strong attack goes with it. Who can be hit: whoever has a mark or is in the storm, at the press or when it goes off
+    const lit = (me, foe) => (foe.fx.jolt || (me.fx.maelstrom && dist(me, foe) < maelstrom.r)) && covers(surge, me, 0, foe);
+    const surge = { name: 'Electrical Surge', cd: atW(13, 11.25, 9.5, 7.75, 6), cost: 40, cast: .25, aim: 'self', r: 775, area: true, type: 'magic', dmg: atW(70, 95, 120, 145, 170) + .8 * ap,
+      most: 4, extra: atW(35, 45, 55, 65, 75) + atW(.8, .9, 1, 1.1, 1.2) * bonus + .35 * ap, crit: 1.4 + .4 * plus.critDmg,
+      desc: 'After every {most} attacks the next one deals {extra} extra magic damage, can\'t be dodged and leaves a mark. Press it to strike everyone up to {r} away who has a mark or is in your storm: {dmg} magic damage and another mark.',
+      // Somebody hidden counts wherever they are, or the button would tell whether they're near
+      needs: foe => bodies(foe.real || foe).some(f => canSee(f) ? lit(foe.foe, f) : f.fx.jolt || foe.foe.fx.maelstrom),
+      begin(g, me, c) { c.meant = bodies(me.foe).filter(f => lit(me, f)); },
+      fire(g, me, c) { for (const f of caught(me, this)) if (c.meant.includes(f) || lit(me, f)) { streak(g, me, { x: me.x, y: me.y }, f); zap(g, me, f, this.dmg, by(c)); } },
+      add(g, me, foe, hit) {
+        const { cast, crit } = hit;
+        if (hurt(g, foe, me, this.extra * (crit > 1 ? this.crit : 1), { how: 'proc', type: 'magic', spell: true, cast, crit, s: this, i: 1 })) mark(g, me, foe, hit);
+      } };
+
+    const rush = { name: 'Lightning Rush', cd: atE(10, 9, 8, 7, 6), cost: 80, cast: 0, aim: 'self', lasts: 'ball', eager: true, flees: true, area: true, r: 200, type: 'magic', dmg: atE(80, 120, 160, 200, 240) + .8 * ap,
+      time: 2, haste: 1, far: -575, back: 40, wait: .5, quick: atE(.5, .65, .8, .95, 1.1), keep: 5, longer: 1,
+      desc: 'Become a ball of lightning for {time}s: {haste%} faster, through people, but without attacks. Whoever you touch takes {dmg} magic damage and a mark, and you get {back} energy. Then, or as soon as you press again, you attack {quick%} faster for {keep}s. Critical strikes give back {longer}s of that.',
+      now: me => me.fx.ball && me.fx.ball.t <= rush.time - rush.wait && stop,
+      fire(g, me, c) {
+        Object.assign(give(me, 'ball', this.time), { by: c, struck: [], aura: this.r, look: 'ball', end: () => this.over(me) });
+        for (const k of ['unarmed', 'drift']) extend(me, k, this.time);
+        give(me, 'haste', this.time, this.haste);
+      },
+      over(me) {
+        for (const k of ['ball', 'unarmed', 'drift', 'haste']) delete me.fx[k];
+        lend(me, 'quick', this.keep, { limit: this.quick }).v = this.quick;
+      } };
+    const stop = { ...rush, again: true, quiet: true, cost: 0, now: null, frees: true, mid: true, amid: true, fire(g, me) { rush.over(me); } };
+
+    const maelstrom = { name: 'Slicing Maelstrom', cd: 120, cost: 0, cast: .25, walk: true, aim: 'self', r: 550, area: true, burns: true, type: 'magic', dmg: atR(50, 85, 120) + .25 * ap,
+      time: 3, beat: .5, more: .1, top: 1.5, marks: marks.most, tough: atR(25, 50, 75), stun: marks.stun,
+      desc: 'A storm goes with you for {time}s and strikes everyone in it every {beat}s for {dmg} magic damage, each time {more%} more. The first {marks} strikes leave a mark' + (thief ? ', and the third stuns them for {stun}s.' : '.') + ' Meanwhile you have {tough} more armor and magic resist.',
+      power() { return this.dmg * 7.5; },                  // all six of them
+      fire(g, me, c) {
+        const { time, beat, more, top, tough } = this, struck = [];
+        lend(me, 'maelstrom', time, { armor: tough, mr: tough });
+        lay(g, me, { look: 'maelstrom', x: me.x, y: me.y, t: time - beat / 10, by: c, beat, next: 0, struck, fly() { this.x = me.x; this.y = me.y; }, go: foe => {      // t: a bit less, or there'd be a seventh
+          const n = struck.filter(f => f === foe).length, hit = by(c);
+          streak(g, me, { x: foe.x + 70, y: foe.y - 330 }, foe);
+          if (!land(g, me, foe, this.dmg * Math.min(top, 1 + more * n), hit)) return;
+          struck.push(foe);
+          if (n < this.marks) mark(g, me, foe, hit);
+        } });
+      } };
+
+    return {
+      name: 'Kennen', color: yellow, ranged: 1700, recalls: true,
+      weapon: [['M33-5 36 5 46 8 36 11 33 21 30 11 20 8 30 5Z', 1.5, '#f7f8d8'], ['M-9-17-17-31-1-20', 3.5], ['M-9 17-17 31-1 20', 3.5]],
+      tip: 'Quick mage of marks. Every skill leaves one and the third stuns them, so hit with three things in a row.',
+      passive: marks,
+      pips: me => surge.rank && [me.sparks, surge.most, yellow],
+      marks: foe => foe.fx.jolt && [foe.fx.jolt.v, marks.most - 1, yellow],
+      brands: [['jolt', yellow, marks.most - 1]],
+      auras: [['ball', '#fff', 5], ['quick', yellow, 3]],
+      setup(me) { me.sparks = surge.most; me.strong = 0; },
+      tick(g, me) {
+        const { ball } = me.fx;
+        if (ball && ball.t > rush.time - rush.wait / 2) me.queued = unpress(me.queued, 2);    // a key pressed twice by accident doesn't end it
+        if (ball) for (const f of caught(me, rush)) if (!ball.struck.includes(f) && hittable(f, me)) {
+          ball.struck.push(f);
+          if (zap(g, me, f, rush.dmg, by(ball.by)) && ball.struck.length === 1) restore(me, rush.back);
+        }
+      },
+      far: me => me.fx.ball ? rush.far : 0,                // told to attack he runs right into them
+      swing(g, me) {
+        if (!surge.rank) return;
+        const strong = me.sparks >= surge.most;
+        me.sparks = strong ? 0 : me.sparks + 1;
+        return { certain: strong, then: (foe, hit) => { me.strong = +strong; if (strong) surge.add(g, me, foe, hit); } };
+      },
+      again(g, me, foe, hit) { if (me.strong) surge.add(g, me, foe, hit); },
+      landed(g, me, foe, hit) { const { quick } = me.fx; if (quick && hit.how === 'attack' && hit.crit > 1) quick.t = Math.min(rush.keep, quick.t + rush.longer); },
+      skills: [shuriken, surge, rush, maelstrom],
+    };
+  },
+  brain: {
+    spacing(k) {
+      const { me } = k, { ball, maelstrom } = me.fx;
+      return ball && !ball.struck.length ? 0 : maelstrom || (me.cast && me.cast.i === 3) ? 330 : me.c.range - 30;
+    },
+    // Two marks are for any time, the third waits until they can move again: the storm hits them for as long as they stand in it
+    cast(k) {
+      const { me, foe } = k, [star, surge] = me.c.skills, { ball, maelstrom } = me.fx, { jolt, stun } = me.foe.fx, n = jolt ? jolt.v : 0, held = stun ? stun.t : 0, far = foe.c.ranged;
+      const now = t => n < 2 || held < t + .25;            // t: how long it takes to reach them
+      if (k.ready(3) && k.d < (ball ? 600 : 430)) return k.use(3);
+      if (k.ready(3) && k.ready(2) && !ball && k.d < 700) return k.use(2);      // the ball, the storm on the way, then all the rest
+      if (ball && ball.struck.length && k.ready(2) && k.d < me.c.range && (far || maelstrom || k.d > 480)) return k.use(2);
+      if (k.ready(1) && k.d < surge.r - 40 && (k.kills(1) || (now(surge.cast) && (n !== 1 || k.ready(0) || jolt.t < 1.3)))) return k.use(1);
+      if (k.ready(0) && k.far(0) < star.range * .9 && now(star.cast + k.d / star.speed)) return k.use(0, k.aim(0));
+      if (k.ready(2) && !ball && (far ? k.d < (held > .5 ? 700 : 420) : k.d < foe.c.range + 90)) return k.use(2);
+    },
+    // Between two attacks, with somebody after him who has to come close: the way on which they're furthest behind in a second. Simply walking away ends in a corner
+    footwork(k) {
+      const { me, foe } = k, { ball } = me.fx, mine = speedOf(me) / 4, theirs = speedOf(foe) / 4;
+      if (foe.c.ranged || k.d > me.c.range || (ball ? !ball.struck.length : k.held > .3 || me.atkCd <= .03)) return null;
+      let best = null, top = 0;
+      for (let n = 0; n < 16; n++) {
+        const a = n * TAU / 16;
+        let p = me, q = me.brain.spot;
+        for (let t = 0; t < 4; t++) {
+          p = room(me, p.x + Math.cos(a) * mine, p.y + Math.sin(a) * mine);
+          const h = angle(q, p), way = t / 4 < k.held ? 0 : theirs;
+          q = { x: q.x + Math.cos(h) * way, y: q.y + Math.sin(h) * way };
+        }
+        if (dist(p, q) > top) { top = dist(p, q); best = room(me, me.x + Math.cos(a) * 200, me.y + Math.sin(a) * 200); }
+      }
+      return best;
+    },
+    thief: { spacing: k => k.me.fx.maelstrom ? 300 : undefined, cast: k => k.ready(3) && k.d < 400 && k.use(3) },
+  },
+  looks: {
+    star(c, { life }) {
+      c.rotate(life * 22); c.beginPath(); for (let n = 0; n < 8; n++) c.lineTo(Math.cos(n * TAU / 8) * (n % 2 ? 17 : 52), Math.sin(n * TAU / 8) * (n % 2 ? 17 : 52)); c.fill();
+      c.fillStyle = '#fff'; circle(c, 0, 0, 11); c.fill();
+    },
+    // Lightning around him, as far as he hurts
+    ball(c, o, g) {
+      c.lineWidth = 7;
+      for (let n = 0; n < 7; n++) {
+        const a = n * TAU / 7 + Math.floor(g.t * 14) * 1.7;
+        c.globalAlpha = .75; c.beginPath(); for (let k = 0; k < 5; k++) { const r = 62 + k * 33, b = a + (k % 2 ? .2 : -.1) + k * .06; c.lineTo(Math.cos(b) * r, Math.sin(b) * r); } c.stroke();
+      }
+    },
+    maelstrom(c, { t, T, next, beat, by: { s: { r } } }, g) {
+      c.globalAlpha = .1; circle(c, 0, 0, r); c.fill();
+      c.globalAlpha = .13; circle(c, 0, 0, r * (1 - next / beat)); c.fill();      // full when it strikes
+      c.lineWidth = 7; c.globalAlpha = .65;
+      for (let n = 0; n < 9; n++) { const a = n * TAU / 9 + g.t * 1.8; c.beginPath(); for (let k = 0; k < 7; k++) { const b = a + (k % 2 ? .08 : -.05) + k * .07, d = r * (.4 + k * .1); c.lineTo(Math.cos(b) * d, Math.sin(b) * d); } c.stroke(); }
+      c.globalAlpha = 1; c.lineWidth = 13; c.beginPath(); c.arc(0, 0, r, -TAU / 4, TAU * (t / T - .25)); c.stroke();
+    },
+  },
+});
 </script>
 
 <script id="runes">
@@ -7092,7 +8311,7 @@ const scale = (first, last, ad = 0, ap = 0) => me => byLevel(me, first, last) + 
 const also = (me, which, what) => { const names = [me.c.passive, ...me.c.skills.filter(s => s.rank)].filter(which).map(s => s.name); return names.length ? ` ${names.join(' or ')} ${what}` : ''; };
 const peace = (g, me) => g.t - me.fought;                  // seconds since one of the two last did something to the other
 const held = f => f.slows.length > 0 || helpless(f) || !!f.fx.root;            // slowed, or can't move at all
-const hindered = f => held(f) || !!(f.fx.hush || f.fx.blind || f.fx.ground);          // or can't use skills, misses or can't dash
+const hindered = f => held(f) || !!(f.fx.hush || f.fx.blind || f.fx.ground || f.fx.nearsight);          // or can't use skills, misses, can't dash or can't see far
 const binds = name => !['slow', 'numb', 'hush', 'blind', 'ground'].includes(name);              // does it keep them from moving?
 const ultimate = ({ i, ult = i === 3 }) => ult;          // is that hit from an ultimate? A kit can say so itself, for other skills that count as one and for an R that doesn't (Udyr)
 const finale = me => me.c.ult || me.c.skills[3];         // what descriptions call an ultimate: { name, rank, dmg, adds, area, late }
@@ -8335,7 +9554,7 @@ function clash(p, id) {
 }
 
 // ---- drawing ----
-const circle = (c, x, y, r) => { c.beginPath(); c.arc(x, y, r, 0, TAU); };
+const circle = (c, x, y, r) => { c.beginPath(); c.arc(x, y, Math.max(0, r), 0, TAU); };      // a radius a hair below 0, from rounding, is an error, and the rest of the picture would be missing
 const line = (c, x1, y1, x2, y2) => { c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); };
 const write = (text, x, y, font, color, align = 'center', fit) => {      // fit: squeeze the text into this width
   ctx.font = font + ' system-ui, sans-serif'; ctx.fillStyle = color; ctx.textAlign = align; ctx.fillText(text, x, y, fit);
@@ -8401,6 +9620,7 @@ function flight(s, me, a, at) {
   const { foe } = me, { range, w, r } = s, ahead = d => ({ x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, r: w });
   if (s.moves) {                                           // Camille goes further towards an enemy, and Yone part of the way with his whirlwind
     const run = s.touch ? dist(me, foe) < s.sees && turn(angle(me, foe), a) < TAU / 8 ? s.long : s.near : s.far || range, r = s.touch ? s.touch - me.r : s.r || w;
+    if (s.halts) return { parts: [[pushed(me, a, run).way, r]] };
     const free = toWall({ x: me.x + Math.sign(Math.cos(a)) * me.r, y: me.y + Math.sign(Math.sin(a)) * me.r }, a), start = ahead(s.ahead || 0);      // all of it is that far ahead, see nose() in the sim block
     if (free >= run) return { start, parts: s.far ? [[run, r], [range - foe.r, w]] : [[run, r]] };
     const { x, y } = ahead(run), end = inArena(x, y, me.r), from = s.far ? me : ahead(free);           // the others slide along the edge, he flies straight to the nearest place inside
@@ -8439,7 +9659,7 @@ function drawCast(s, me, a, at, color, fill) {
   else if (s.runs) put(swept([[s.runs - foe.r, s.w]], true), at);
   else if (travels(s)) {
     const to = s.aim === 'spot' ? angle(me, at) : a, { start = me, parts, burst, bent } = flight(s, me, to, at);
-    put(swept(parts, s.cast), start, to); if (burst) put({ r: burst.r }, burst); if (bent) put(swept(bent.parts), bent, bent.a);
+    put(swept(parts, s.cast && !s.moves), start, to); if (burst) put({ r: burst.r }, burst); if (bent) put(swept(bent.parts), bent, bent.a);
   }
   else if (s.aim === 'spot') { put(s.half ? { range: s.deep, w: s.half, both: true } : { r: s.r ? size(s, me) : me.r }, at); if (s.push) drawPush(s, me, color, at); }
   else put(circular(s) ? { ...s, r: size(s, me) } : s);
@@ -8448,8 +9668,8 @@ function drawCast(s, me, a, at, color, fill) {
 const size = ({ r, edge }, { foe }) => edge ? r + foe.r : r;
 
 const DOOM = '#ff9d5c';                                     // whoever has less health than up to here is dead, see doom() in the sim block
-const LABELS = [['air', 'Airborne'], ['stun', 'Stunned'], ['pin', 'Suppressed'], ['fear', 'Feared'], ['root', 'Rooted'], ['hush', 'Silenced'], ['blind', 'Blinded'], ['parry', 'Parry'], ['evade', 'Dodging'], ['immune', 'Unstoppable'], ['stealth', 'Invisible'], ['slow', 'Slowed'], ['zombie', 'Dying']];
-const tint = f => f.fx.zombie ? GREY : TEAM[f.side];        // of a health bar: grey if they're dead already and only fight on
+const LABELS = [['air', 'Airborne'], ['stun', 'Stunned'], ['pin', 'Suppressed'], ['fear', 'Feared'], ['root', 'Rooted'], ['hush', 'Silenced'], ['blind', 'Blinded'], ['nearsight', 'Nearsighted'], ['parry', 'Parry'], ['evade', 'Dodging'], ['immune', 'Unstoppable'], ['stealth', 'Invisible'], ['slow', 'Slowed'], ['zombie', 'Dying']];
+const tint = f => f.hue || (f.fx.zombie ? GREY : TEAM[f.side]);        // of a health bar: grey if they're dead already and only fight on
 // a ring around the body while they have an effect, only the first of these: [effect, color, width, how much of it there has to be]
 const AURAS = [['parry', '#ffe08a', 4], ['evade', '#ffe08a', 4], ['dance', '#ff9db4', 4], ['twofold', '#8ff0e0', 7, 2], ['shield', '#eef4fb', 4], ['courage', '#8fb0ff', 4],
   ['cripple', '#ffb27a', 3], ['empower', '#ffd98a', 3], ['precise', '#8ff0e0', 3], ['twofold', '#8ff0e0', 3], ['strike', '#ffd98a', 3], ['hyper', '#8fe9ff', 3], ['strong', '#ffd98a', 3], ['predator', '#c8ec8a', 3], ['knuckle', '#f0b64c', 3],
@@ -8458,12 +9678,36 @@ const AURAS = [['parry', '#ffe08a', 4], ['evade', '#ffe08a', 4], ['dance', '#ff9
   ['thrill', '#7fd06a', 2], ['reign', '#3ecf8e', 2.5], ['realm', '#3ecf8e', 2.5]];
 const MARKS = [['flux', '#ffd166'], ['unsteady', '#ff9db4']];          // the same on the enemy, in four turning parts: a hit on them does more now
 
+// Below which share of their health can they be finished right now?
+const lineOf = f => { const { line } = form(f.foe, 3); return f.line ?? (amount(f, 'doom') || (line && f.foe.hp > 0 ? line(f.foe) : 0)); };
+// Urgot's legs, for both players: a thick plate where one is ready, a thin line in the last seconds before that, else a gap. The one that points at the enemy is yellow
+function drawLegs({ legs, c, foe, side, x, y, r }, at) {
+  const part = TAU / legs.length, to = angle({ x, y }, lastSeen(foe)), k = sturdy();
+  ctx.lineCap = 'butt';
+  for (const { a, wait } of legs) {
+    const on = turn(a, to) < part / 2, arc = (far, wide, half) => { ctx.lineWidth = wide * k; ctx.beginPath(); ctx.arc(at.x, at.y, r / PX + far * k, heading(a) - half, heading(a) + half); ctx.stroke(); };
+    if (!wait) { ctx.strokeStyle = '#000a'; arc(22, 13, .44); }
+    ctx.strokeStyle = on ? '#ffd23f' : TEAM[side]; ctx.globalAlpha = wait ? wait < c.passive.warn ? .8 : on ? .5 : 0 : 1;
+    arc(22, wait ? 3 : 9, .41);
+    ctx.globalAlpha = 1;
+  }
+}
+
 function pips(x, y, n, most, color, dir = 1) {
   const k = sturdy();
   for (let i = 0; i < most; i++) { circle(ctx, x + dir * (3 + i * 8) * k, y, 2.8 * k); ctx.fillStyle = i < n ? color : '#0009'; ctx.fill(); }
 }
 // The bars under a fighter's health: mana or energy, and what else their champion fills up. [how much, of how much, color, where there's a line across it]
 const barsOf = f => [f.c.mp && [f.mp, f.c.mp, f.c.mana ? '#5b8dff' : '#e8d36a'], f.c.bar && f.c.bar(f)].filter(Boolean);
+
+// Somebody with two health bars, see `health` in the roster's comment. Whatever is drawn on a health bar is on the upper one, so this is them as if they only had that. under: the lower one
+function upper(f) {
+  const [top, under] = f.c.health ? f.c.health(f) : [];
+  if (!top) return f;
+  const [hp, max, hue] = top, below = under ? under[0] : 0, line = lineOf(f);
+  return Object.assign(Object.create(f), { hp, max, hue, under, lag: clamp(f.lag - below, 0, max), line: line && clamp((line * f.max - below) / max, 0, 1) });
+}
+const amounts = f => (f.c.health ? f.c.health(f) : [[f.hp, f.max]]).map(([now, most, , name = ''], _, { length }) => `${name} ${Math.min(Math.ceil(now), Math.round(most))}${length > 1 ? '' : ` / ${Math.round(most)}`}`.trim()).join(' + ');      // of two bars there's only room for what they have
 
 // Grey health: what a skill would heal if they used it right now (Rengar's W)
 const greyOf = f => g.winner ? 0 : Math.max(...f.c.skills.map((_, i) => { const { now, cd, shut } = skillNow(f, i); return now.mends && !cd && !shut ? healing(g, f, now.mends(f)) : 0; }));
@@ -8480,6 +9724,16 @@ function betrays(v) {
 const shownAs = f => lost(f) && f.twin || f;               // whom the player takes for f, for what the strip and the pad say
 const copied = f => f.real && !(set.mode === 'play' && f.side === 1 && !g.winner);       // a double, and everybody at this screen may know it
 
+// Nearsighted. For the player the ground is dark from where they see nothing, and what the enemy shoots only shows once it's nearer. Anybody else's is a thin ring
+const dim = () => set.mode === 'play' && !g.winner && g.fighters[0].fx.nearsight, unlit = o => !!dim() && o.owner.side === 1 && dist(g.fighters[0], o) > dim().v;
+function drawDark(f) {
+  const { x, y } = spot(f), r = f.fx.nearsight.v / PX;
+  ctx.save();
+  if (dim() && f.side === 0) { ctx.beginPath(); ctx.rect(0, 0, wide, high); ctx.arc(x, y, r, 0, TAU, true); ctx.fillStyle = '#05070bd0'; ctx.fill(); }
+  circle(ctx, x, y, r); ctx.globalAlpha = .5; ctx.lineWidth = 2; ctx.strokeStyle = '#8fa3b8'; ctx.stroke();
+  ctx.restore();
+}
+
 function drawFighter(f) {
   const { x, y, r, face } = px(f);
   const pose = f.c.ranged ? 0 : f.windup ? -.9 * (1 - f.windup.t / f.windup.T) : f.swing * 5;
@@ -8493,8 +9747,9 @@ function drawFighter(f) {
   drawBody(ctx, f.c, r, f.flash ? '#fff' : TEAM[f.side], pose, f.c.color, dots && !dots[3] && dots[0] >= dots[1] && dots[2]);       // all dots full: something stronger is ready
   const has = ([k, , , least = 0]) => f.fx[k] && f.fx[k].v >= least, aura = AURAS.slice(0, 3).find(has) || (f.c.auras && f.c.auras.find(has)) || AURAS.find(has);      // dodging everything, then what's their own, then shields and the like
   if (aura) { circle(ctx, 0, 0, r + 7); ctx.lineWidth = aura[2]; ctx.strokeStyle = aura[1]; ctx.stroke(); }
-  const mark = [...MARKS, ...f.foe.c.brands || []].find(([k]) => f.fx[k]);
-  if (mark) { ctx.rotate(g.t * 3); ctx.lineWidth = 4; ctx.strokeStyle = mark[1]; for (let n = 0; n < 4; n++) { ctx.beginPath(); ctx.arc(0, 0, r + 8, n * TAU / 4, n * TAU / 4 + .9); ctx.stroke(); } }
+  const { c: their } = f.foe, mark = [...MARKS, ...their.brands || (their.theirs || {}).brands || []].find(([k]) => f.fx[k]);
+  if (mark && mark[2]) drawCount(f.fx[mark[0]], mark[2], mark[1], r);
+  else if (mark) { ctx.rotate(g.t * 3); ctx.lineWidth = 4; ctx.strokeStyle = mark[1]; for (let n = 0; n < 4; n++) { ctx.beginPath(); ctx.arc(0, 0, r + 8, n * TAU / 4, n * TAU / 4 + .9); ctx.stroke(); } }
   ctx.restore();
   if (f.hp <= 0) return;
 
@@ -8504,11 +9759,13 @@ function drawFighter(f) {
     ctx.globalAlpha = v.wait > 0 ? .35 : 1; ctx.lineWidth = v.wait > 0 ? 3 : 6;
     ctx.beginPath(); ctx.arc(x, y, r + 15, heading(v.a) - .7, heading(v.a) + .7); ctx.stroke();
   }
+  if (f.legs) drawLegs(f, { x, y });
   if (copied(f)) { ctx.strokeStyle = TEAM[f.side]; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, r + 11, -TAU / 4, TAU * (f.t / f.time - .25)); ctx.stroke(); }
   ctx.restore();
 
-  const k = sturdy(), w = 72 * k, mid = pad ? clamp(x, w / 2 + 2, wide - w / 2 - 2) : x, left = mid - w / 2, top = Math.max(20 * k, y - r - 24 * k - 34 * air);      // on a phone they'd often stick out at the side
-  const label = barred(f) && !lost(f.foe) ? ['ghost', 'Immune'] : amount(f, 'ghost') ? ['ghost', 'Stasis'] : LABELS.find(l => f.fx[l[0]]), bars = barsOf(f), low = top + (12 + 4 * Math.max(1, bars.length)) * k;
+  f = upper(f); const sink = f.under ? 8 : 0;                // the lower bar takes so much more room
+  const k = sturdy(), w = 72 * k, mid = pad ? clamp(x, w / 2 + 2, wide - w / 2 - 2) : x, left = mid - w / 2, top = Math.max(20 * k, y - r - ((f.legs ? 39 : 24) + sink) * k - 34 * air);      // on a phone they'd often stick out at the side
+  const label = barred(f) && !lost(f.foe) ? ['ghost', 'Immune'] : amount(f, 'ghost') && !f.foe.fx.grind ? ['ghost', f.dash ? 'Immune' : 'Stasis'] : LABELS.find(l => f.fx[l[0]]), bars = barsOf(f), low = top + (12 + sink + 4 * Math.max(1, bars.length)) * k;
   ctx.fillStyle = '#000b'; ctx.fillRect(left - 1, top - 1, w + 2, 7 * k + 2);
   ctx.fillStyle = '#f3d27a'; ctx.fillRect(left, top, w * f.lag / f.max, 7 * k);
   ctx.fillStyle = tint(f); ctx.fillRect(left, top, w * f.hp / f.max, 7 * k);
@@ -8519,9 +9776,14 @@ function drawFighter(f) {
     for (const s of f.shields) if (s.only) { ctx.fillStyle = s.only === 'magic' ? '#8f9dff' : '#ff9d5c'; ctx.fillRect(left + from, top, white * s.v / f.fx.shield.v, 7 * k); } }      // stops only that type of damage
   ctx.fillStyle = '#000a';
   for (let n = 100; n < f.max; n += 100) ctx.fillRect(left + w * n / f.max, top, 1, 4 * k);
-  if (f.fx.doom) { const at = left + w * f.fx.doom.v; ctx.fillRect(left, top, at - left, 7 * k); ctx.fillStyle = DOOM; ctx.fillRect(at - k, top - 3 * k, 2 * k, 12 * k); }      // below that line they're dead
+  if (lineOf(f)) { const at = left + w * lineOf(f); ctx.fillRect(left, top, at - left, 7 * k); ctx.fillStyle = DOOM; ctx.fillRect(at - k, top - 3 * k, 2 * k, 12 * k); }      // below that line they're dead
+  if (sink) {
+    const [now, most, hue] = f.under, y = top + sink * k;
+    ctx.fillStyle = '#000b'; ctx.fillRect(left - 1, y - 1, w + 2, 7 * k + 2); ctx.fillStyle = hue || TEAM[f.side]; ctx.fillRect(left, y, w * now / most, 7 * k);
+    ctx.fillStyle = '#000a'; for (let n = 100; n < most; n += 100) ctx.fillRect(left + w * n / most, y, 1, 4 * k);
+  }
   bars.forEach(([now, most, color, mark], n) => {
-    const y = top + (8 + 4 * n) * k;
+    const y = top + (8 + sink + 4 * n) * k;
     ctx.fillStyle = '#000b'; ctx.fillRect(left - 1, y, w + 2, 3 * k + 1); ctx.fillStyle = color; ctx.fillRect(left, y, w * now / most, 3 * k);
     if (mark) { ctx.fillStyle = '#fff'; ctx.fillRect(left + w * mark / most, y, k, 3 * k); }
   });
@@ -8547,6 +9809,18 @@ function drawShade(f, s) {
   ctx.rotate(heading(angle(s, lastSeen(f.foe))));
   drawBody(ctx, f.c, f.r / PX, TEAM[f.side], 0, '#12151b');
   ctx.restore();
+}
+
+// A ring round them that says at a glance how many marks they have: a part for each, thick or only hinted at. With all of them it's whole, throbs and has spikes: now something happens to them.
+function drawCount({ v, t }, most, color, r) {
+  const full = v >= most, k = sturdy(), far = r + 10 * k + (full ? 2 * Math.sin(g.t * 14) : 0), part = TAU / most, gap = full ? 0 : .12;
+  ctx.rotate(-g.t * (full ? 2.5 : 1)); ctx.lineCap = 'butt'; ctx.strokeStyle = color; ctx.globalAlpha *= t < 1.5 ? .55 + .45 * Math.sin(t * 20) : 1;      // it flickers before they're gone
+  for (let n = 0; n < most; n++) {
+    ctx.lineWidth = (n < v ? 6 : 1.5) * k;
+    ctx.beginPath(); ctx.arc(0, 0, far, n * part + gap, (n + 1) * part - gap); ctx.stroke();
+  }
+  ctx.fillStyle = color;
+  if (full) for (let n = 0; n < 8; n++) { ctx.rotate(TAU / 8); ctx.beginPath(); ctx.moveTo(far, -5 * k); ctx.lineTo(far + 13 * k, 3 * k); ctx.lineTo(far, 5 * k); ctx.fill(); }
 }
 
 // A circle in which something goes on all the time. The thick part gets shorter as time runs out.
@@ -8609,7 +9883,7 @@ function drawDash(f) {
 }
 
 function drawShot(shot) {
-  if (drawOwn(shot, TEAM[shot.owner.side])) return;
+  if (unlit(shot) || drawOwn(shot, TEAM[shot.owner.side])) return;
   const s = px(shot);
   ctx.save();
   ctx.translate(s.x, s.y);
@@ -8784,6 +10058,7 @@ function drawHud() {
       const b = slotBox(f.side, i), { s, now, cd, left, shut } = skillNow(f, i), name = now.label || now.name;
       drawBox(b, left, cd || shut ? '#2c3540' : now.tint || TEAM[f.side], (aiming === i && !f.side) || now.tint || other(s, now) ? 3 : 1.5);
       ctx.globalAlpha = s.rank ? 1 : .4;                   // not learned yet
+      if (s.lit && s.lit(f) && !other(s, now)) drawBox(b, left, s.lit(f), 3);
       ctx.font = '11px system-ui, sans-serif';
       const [top, bottom] = ctx.measureText(name).width > b.w - 6 ? halves(name) : [name];
       write(cd ? secs(cd) : KEYS[i], b.x + b.w / 2, b.y + 25, '700 22px', cd || shut ? '#95a1af' : '#fff');
@@ -8801,13 +10076,15 @@ function drawHud() {
     write(f.c.name + (f.brain ? ` (${f.brain.name} AI)` : ''), end, VH + 30, '600 15px', TEAM[f.side], align, w);
     const fill = (top, h, share, color) => { ctx.fillStyle = color; ctx.fillRect(f.side ? x + w * (1 - share) : x, top, w * share, h); };
     const bar = (top, h, share, color, grey) => { fill(top, h, 1, '#2c3540'); if (grey) fill(top, h, share + grey, GREY); fill(top, h, share, color); };
-    bar(VH + 39, 13, f.hp / f.max, tint(f), greyOf(f) / f.max);
-    if (f.fx.doom) { const at = w * f.fx.doom.v; fill(VH + 39, 13, f.fx.doom.v, '#000a'); ctx.fillStyle = DOOM; ctx.fillRect(f.side ? x + w - at - 1 : x + at - 1, VH + 37, 2, 17); }
+    const h = upper(f), tall = h.under ? 6 : 13;
+    bar(VH + 39, tall, h.hp / h.max, tint(h), greyOf(h) / h.max);
+    if (h.under) bar(VH + 46, 7, h.under[0] / h.under[1], h.under[2] || TEAM[f.side]);
+    if (lineOf(h)) { const at = w * lineOf(h); fill(VH + 39, tall, lineOf(h), '#000a'); ctx.fillStyle = DOOM; ctx.fillRect(f.side ? x + w - at - 1 : x + at - 1, VH + 37, 2, tall + 4); }
     barsOf(f).forEach(([now, most, color, mark], n) => {
       bar(VH + 55 + 6 * n, 4, now / most, color);
       if (mark) { ctx.fillStyle = '#fff'; ctx.fillRect(f.side ? x + w * (1 - mark / most) - 1 : x + w * mark / most, VH + 55 + 6 * n, 1, 4); }
     });
-    write(`${Math.min(Math.ceil(f.hp), Math.round(f.max))} / ${Math.round(f.max)}`, end, VH + (barsOf(f).length > 1 ? 78 : 74), '13px', '#c4cdd7', align);
+    write(amounts(f), end, VH + (barsOf(f).length > 1 ? 78 : 74), '13px', '#c4cdd7', align);
   }
   write(Math.max(0, Math.floor(g.winner ? g.endT : g.t)), VW / 2, VH + 50, '600 22px', '#95a1af');
   write(`Level ${g.fighters[0].c.level}`, VW / 2, VH + 70, '11px', '#95a1af');
@@ -8838,7 +10115,8 @@ function drawPad() {
     const f = shownAs(g.fighters[i]), buttons = !i && set.mode === 'play';       // your own skills and items are on the buttons
     const news = f.gear.filter(it => (active(it) || tally(it)) && !(buttons && it.use)).map(it =>
       `<span${active(it) ? ' class="hot"' : ''} style="--c:${it.tree ? TREES[it.tree].color : '#c4cdd7'}">${it.name}${it.cd ? ` <b>${tally(it)}</b>` : ` <i>${tally(it)}</i>`}</span>`);
-    put(box, `<div><b>${f.c.name}</b><span>${Math.min(Math.ceil(f.hp), Math.round(f.max))} / ${Math.round(f.max)}</span></div>${tube(f.hp, f.max, f.fx.zombie ? GREY : 'var(--team)', amount(f, 'doom') * f.max, greyOf(f))}${barsOf(f).map(o => tube(...o)).join('')}
+    const h = upper(f), hue = h.hue || (f.fx.zombie ? GREY : 'var(--team)'), life = tube(h.hp, h.max, hue, lineOf(h) * h.max, greyOf(h));
+    put(box, `<div><b>${f.c.name}</b><span>${amounts(f)}</span></div>${h.under ? (life + tube(h.under[0], h.under[1], h.under[2] || 'var(--team)')).replace(/"tube"/g, '$& style="height:6px"') : life}${barsOf(f).map(o => tube(...o)).join('')}
       ${buttons ? '' : `<div class="cds">${KEYS.map((k, n) => { const { now, cd, shut } = skillNow(f, n); return `<span${cd || shut ? ' class="off"' : now.tint ? ` style="border-color:${now.tint}"` : ''}>${cd ? secs(cd) : k}</span>`; }).join('')}</div>`}${news.join('')}`);
   });
   put(pause, `<b>${Math.max(0, Math.floor(g.winner ? g.endT : g.t))}</b>`);
@@ -8849,6 +10127,7 @@ function drawPad() {
     b.className = [off && 'off', hot && 'hot'].filter(Boolean).join(' ');
     b.style.borderColor = what === 'skill' && !off && !hot && now.tint || '';
     put(b, `<u style="height:${Math.round(left * 100)}%"></u><b>${big}</b><small>${name}</small>`);
+    if (what === 'skill' && s.lit) b.style.borderColor = !hot && s.lit(me) || '';
   }
 }
 
@@ -8865,6 +10144,7 @@ function draw() {
 
   const me = g.fighters[0], shown = g.fighters.flatMap(f => f.twin ? [f.twin, f] : f).filter(f => !lost(f));
   for (const f of g.fighters) if (f.c.scenery && (f === me || f.key !== me.key)) for (const s of f.c.scenery) drawScenery(s, f.key);
+  for (const f of g.fighters) if (f.fx.nearsight && !lost(f)) drawDark(f);
   for (const f of g.fields) { const z = px({ ...f, r: f.r + f.owner.r }); circle(ctx, z.x, z.y, z.r); ctx.globalAlpha = .22 * Math.min(1, z.t * 2); ctx.fillStyle = '#7fe08f'; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = TEAM[z.owner.side]; ctx.lineWidth = 2; ctx.stroke(); }
   for (const z of g.zones) drawZone(z, z.r, TEAM[z.owner.side], z.t / z.T);                      // a wall for the enemy
   g.things.forEach(drawThing);
@@ -8873,6 +10153,7 @@ function draw() {
     const far = f.c.leaps ? f.c.leaps(f) : 0, { x, y } = spot(f), near = dist(f, lastSeen(f.foe)) < far + f.foe.r;
     if (far) { ctx.save(); circle(ctx, x, y, far / PX); ctx.setLineDash([10, 7]); ctx.globalAlpha = near ? 1 : .55; ctx.lineWidth = near ? 3.5 : 2; ctx.strokeStyle = '#7fd06a'; ctx.stroke(); ctx.restore(); }
   }
+  for (const f of shown) for (const e of Object.values(f.fx)) if (e.look) drawOwn({ ...e, x: f.x, y: f.y, owner: f }, TEAM[f.side]);
   for (const f of shown) for (const e of Object.values(f.fx)) {
     const color = TEAM[f.side], left = e.t / (e.T ||= e.t);
     if (e.aura) drawZone(f, e.aura, color, left);          // works around them as long as it's there
@@ -8891,7 +10172,7 @@ function draw() {
   if (aiming !== null) {
     const s = form(me, aiming), p = aimedAt(), on = s.finds && found(me, s, p.x, p.y), to = on || p, a = angle(me, to), far = clamp(dist(me, to), s.least || 0, s.range), from = px(me);
     const [end, w] = travels(s) && s.aim === 'line' ? flight(s, me, a).parts.at(-1) : [s.range, 0];
-    circle(ctx, from.x, from.y, (end + (s.cast ? 0 : w + (w && s.ahead || 0))) / PX); ctx.strokeStyle = '#ffffff33'; ctx.stroke();
+    circle(ctx, from.x, from.y, (end + (s.cast && !s.moves ? 0 : w + (w && s.ahead || 0))) / PX); ctx.strokeStyle = '#ffffff33'; ctx.stroke();
     const land = far => inArena(me.x + Math.cos(a) * far, me.y + Math.sin(a) * far, me.r), at = s.halts ? pushed(me, a, far) : s.stab ? land(dist(me, land(far))) : land(far);         // a lunge at an edge gets shorter, but doesn't turn
     if (s.stab) { const { x, y } = spot(at); circle(ctx, x, y, s.stab / PX); ctx.strokeStyle = '#f29ac0'; ctx.stroke(); }       // what a stab from there would reach
     drawCast(s, me, a, { ...at, on }, '#fff', .2);
@@ -8922,6 +10203,11 @@ function frame(now) {
     const { dash } = g.fighters[0];
     if (dash && dash.steer && playing() && !thumbs) dash.at = { x: cursor.x, y: cursor.y };
     if (dragging && !(g.fighters[0].order.type === 'attack' && overEnemy())) g.fighters[0].order = { type: 'move', ...inArena(cursor.x, cursor.y, g.fighters[0].r) };
+    if (playing()) grips.forEach(({ down, long, to }, i) => {
+      const me = g.fighters[0], s = form(me, i), up = down === undefined, at = to || (thumbs ? lastSeen(me.foe) : cursor);
+      if (s.lifts && s.aim !== 'self' && !thumbs && (aiming === null || aiming === i)) aiming = up ? null : i;      // shows where it would go
+      if (up ? s.lifts && (s.lifts === true || long > s.lifts) : s.held) tryCast(g, me, i, at.x, at.y);
+    });
     const n = Math.ceil(dt * 120);                         // equal substeps, so motion stays smooth at any refresh rate
     for (let i = 0; i < n; i++) step(g, dt / n);
     if (g.winner && g.t - g.endT > 1.2) finish();
@@ -9065,7 +10351,7 @@ function statLine(i) {
 
 // The passive is number 0, then Q W E R. With two forms there are two skills on a key, and R changes the form.
 const skillOf = ({ c }, n) => n ? c.skills[n - 1] : c.passive;
-const skillText = (me, n) => [['', skillOf(me, n)], ['After R: ', (me.c.also || [])[n - 1]], ...(skillOf(me, n).rank && skillOf(me, n).opens || []).map((s, k) => [`Then ${KEYS[k]}: `, s])].filter(([, s]) => s).map(([before, s]) =>
+const skillText = (me, n) => [['', skillOf(me, n)], [me.c.when || 'After R: ', (me.c.also || [])[n - 1]], ...(skillOf(me, n).rank && skillOf(me, n).opens || []).map((s, k) => [`Then ${KEYS[k]}: `, s])].filter(([, s]) => s).map(([before, s]) =>
   `${before}<b>${s.name}${/\w$/.test(s.name) ? '.' : ''}</b> ${s.rank === 0 ? 'Not learned at this level.' : (s.rank ? `<i>Rank ${s.rank}.</i> ` : '') + describe(s, unitOf(me.c))}`).join('<br>');
 const skillList = me => `<dl>${[0, 1, 2, 3, 4].map(n => { const off = skillOf(me, n).rank === 0 ? ' class="off"' : ''; return `<dt${off}>${KEYS[n - 1] || 'P'}</dt><dd${off}>${skillText(me, n)}</dd>`; }).join('')}</dl>`;
 
@@ -9406,6 +10692,10 @@ for (const id of ['menu', 'setup']) {
 $('quick').onchange = e => { set.quick = e.target.checked; };
 $('back').onclick = () => { g = null; $('modal').hidden = true; $('menu').hidden = false; renderMenu(); fit(); };
 
+// For skills with `held` or `lifts`: how the key of Q, W, E and R or a finger on its button is held. down: since when, by: which finger     long: for how long it was, once it's let go, to: where the finger pointed then
+const grips = [{}, {}, {}, {}], grip = (i, by) => { grips[i] = { down: g.t, by }; };
+const letGo = (i, to) => { const { down } = grips[i]; if (down !== undefined) grips[i] = { long: g ? g.t - down : 0, to }; };
+
 function track(e) {
   const r = view.getBoundingClientRect();
   mouse.x = (e.clientX - r.left) / r.width * wide;
@@ -9432,7 +10722,7 @@ addEventListener('mousedown', e => {
   follow(e);
   if (!playing()) return;
   if (e.button === 2) command('move');
-  else if (e.button === 0 && aiming !== null) { tryCast(g, g.fighters[0], aiming, cursor.x, cursor.y); aiming = null; }
+  else if (e.button === 0 && aiming !== null) { grips[aiming] = {}; tryCast(g, g.fighters[0], aiming, cursor.x, cursor.y); aiming = null; }
 });
 
 // ---- touch ----
@@ -9463,8 +10753,11 @@ function touchDown(e) {
   if (!b) { foot = e.pointerId; track(e); command('move'); }
   else if (what === 'item') useItem(g, me, +n, foe.x, foe.y);
   else if (!skillNow(me, +n).s.rank) return;
-  else if (['self', 'target'].includes(form(me, n).aim)) castAt(+n, foe);
-  else aimer = { id: e.pointerId, i: +n, left: e.clientX, top: e.clientY, x: 0, y: 0, out: false };
+  else {
+    const now = ['self', 'target'].includes(form(me, n).aim);
+    if (now) { grip(+n, e.pointerId); castAt(+n, foe); } else grips[n] = {};
+    if (!now || !aimer) aimer = { id: e.pointerId, i: +n, left: e.clientX, top: e.clientY, x: 0, y: 0, out: false };
+  }
 }
 
 function touchMove(e) {
@@ -9473,15 +10766,17 @@ function touchMove(e) {
   Object.assign(aimer, { x: e.clientX - aimer.left, y: e.clientY - aimer.top });
   const out = Math.hypot(aimer.x, aimer.y) > SLIP;
   aimer.out ||= out;
-  aiming = out ? aimer.i : null;
+  aiming = out && (grips[aimer.i].by !== aimer.id || form(g.fighters[0], aimer.i).lifts) ? aimer.i : null;      // what went off already isn't aimed any more, only what comes when it's let go
 }
 
 function touchUp(e) {
   if (e.pointerId === foot) { foot = null; dragging = false; }
-  if (!aimer || e.pointerId !== aimer.id) return;
+  const held = grips.findIndex(k => k.by === e.pointerId);
+  if (!aimer || e.pointerId !== aimer.id) { if (held >= 0) letGo(held); return; }
   const { i, out } = aimer, me = g.fighters[0], s = form(me, i), foe = lastSeen(me.foe), to = !out ? s.put ? s.put(me, foe) : foe : aiming !== null && aimedAt();
   aimer = aiming = null;
-  if (to && playing() && e.type === 'pointerup') castAt(i, to);
+  if (held >= 0) letGo(held, to);
+  else if (to && playing() && e.type === 'pointerup') castAt(i, to);
 }
 
 addEventListener('pointerdown', e => {
@@ -9539,12 +10834,14 @@ addEventListener('keydown', e => {
   else if (slot >= 0) useItem(g, me, slot, cursor.x, cursor.y);
   else if (i >= 0 && skillNow(me, i).s.rank) {
     const s = form(me, i);
+    grip(i);
     if (s.aim === 'target') mean(nearest());
-    if (set.quick || s.aim === 'self' || s.aim === 'target') { aiming = null; tryCast(g, me, i, cursor.x, cursor.y); }
+    if (set.quick || s.aim === 'self' || s.aim === 'target' || s.lifts) { aiming = null; tryCast(g, me, i, cursor.x, cursor.y); }
     else if (skillNow(me, i).cd < .25) aiming = i;
   }
 });
-addEventListener('blur', () => { dragging = false; });
+addEventListener('keyup', e => { const i = ['KeyQ', 'KeyW', 'KeyE', 'KeyR'].indexOf(e.code); if (i >= 0) letGo(i); });
+addEventListener('blur', () => { dragging = false; for (const i of [0, 1, 2, 3]) letGo(i); });
 
 // The arena as big as it gets. Above the strip, or on small screens and for touch in the room the pad leaves for it, and upright if it gets bigger that way.
 function fit() {
