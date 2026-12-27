@@ -7727,7 +7727,7 @@ champion('kled', {
         return { more: foot ? (lizard.deals - 1) * ad : 0, then: f => {
           if (last) { const c = { s: this.skills[1], i: 1 }; land(g, me, f, c.s.power(me, f), { ...by(c), basic: true }); }
           else if (!v && !fresh && rank('W')) me.cd[1] = Math.max(0, me.cd[1] - violent.less);
-          if (foot) { hurry(me, lizard.keeps); cheer(g, me, lizard.hit); }
+          if (foot) cheer(g, me, lizard.hit);
         } };
       },
       skills: foot ? [pistol, violent, ride, ram] : [trap, violent, joust, charge],
