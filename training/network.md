@@ -49,7 +49,7 @@ all buttons, all runes and items, all places in the arena. So something new is h
   as empty as chance leaves them: wiping them all changed nothing (100.4 +-.8 points, 100 is even). Since then champions and buttons aren't pulled at all, runes and items 20 times less (.05), as some are hardly ever worn.
 - Steps: with `LOOK` .7 a lesson shows the direction far more clearly, so since 214 million they are three times as big.
   It isn't any faster for it: 101.4 (+-.8) points against itself from 23 million decisions before, about as much as with small ones.
-- The first 20 million decisions are a copy of the scripted bots. After that 60% of the fights are against itself, 25% against older versions, mostly those it loses to, 15% against the scripted bots.
+- The first 20 million decisions are a copy of the scripted bots. After that 60% of the fights are against itself and 40% against older versions, mostly those it loses to. Until 970 million decisions 15% were against the scripted bots. Now it only meets those in the tests.
 - Set-ups: 35% popular ones (rare picks more often than people play them), 20% popular items with any runes, 15% popular runes with other items, 25% anything that's legal, 5% none.
   So 45% have a random keystone and 40% other items: the bots are there to try set-ups out, not only the usual ones.
 - A test whenever everybody has learned from 1.1 million more decisions on average, in pairs with swapped sides. Goals against the scripted "hard" bots: 80% on average and nobody under 65

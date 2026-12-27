@@ -173,7 +173,7 @@ if a.side % a.groups: raise SystemExit('--side has to be a multiple of --groups'
 def times():                                               # a young champion among older ones has twice as many fights and twice as many places in what's learned from. While it copies, it has nearly all of them
     young = [own.get(k, 0) < YOUNG for k in z.who]; copying = fresh and n['copied'] < a.copy; return [4 if copying and k in fresh['who'] else 2 if y and not (copying or all(young)) else 1 for k, y in zip(z.who, young)]
 def loyal(): return max(0, 1 - (sum(own.get(k, 0) for k in fresh['who']) / len(fresh['who']) / YOUNG if fresh['who'] else (n['learned'] - n['grown']) / LOYAL)) if elder else 0      # how much the version from before growing still counts, from 1 to 0
-def plan():                                                # what the fights should be like from here on: [the newest version, an older one, a scripted bot, both scripted], how likely each champion is to be in one, and to be the other one
+def plan():                                                # what the fights should be like from here on: against [the newest version, an older one, a scripted bot, both scripted]. Scripted bots are only there to be copied by new champions, and for the tests. Then how likely each champion is to be in one, and to be the other one
     if a.special: return {'mix': [0, 1, 0, 0], 'who': [1] * CH, 'foes': [1] * CH, 'only': {'who': a.special[0], 'key': a.special[1], 'lv': int(a.special[2])}}
     many, gear = times(), fresh['gear'] if fresh else []
     if n['copied'] < a.copy: return {'mix': [.2 if elder else 0, 0, 0, 1], 'who': [k in fresh['who'] or .1 for k in z.who] if fresh else many, 'foes': [1] * CH, 'only': None, 'gear': gear} | ({'old': [k not in fresh['who'] for k in z.who]} if elder else {})
@@ -182,7 +182,7 @@ def plan():                                                # what the fights sho
         now, top = ([level.get(k, {what: 0})[what] for k in z.who] for what in ('now', 'best')); weak = sorted(range(CH), key=lambda i: now[i])[:max(1, CH // 3)]
         for i in weak: share[i] += .25 / len(weak)
         share = [s * (1 + (now[i] < top[i] - .05)) for i, s in enumerate(share)]
-    return {'mix': [.6, .25, .15, 0] if pool else [.85, 0, .15, 0], 'who': share, 'foes': many, 'only': None, 'gear': gear}
+    return {'mix': [.6, .4, 0, 0] if pool else [1, 0, 0, 0], 'who': share, 'foes': many, 'only': None, 'gear': gear}
 def playing(): return {'names': slots, 'knows': [knew.get(k, CH) for k in slots]}
 def older():                                               # mostly the ones we lose to
     names = list(pool); return random.choices(names, [(1.05 - pool[k]) ** 2 for k in names])[0]

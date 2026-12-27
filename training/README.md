@@ -1,6 +1,6 @@
 # Training the bots
 
-One network plays every champion, at every level, with any runes and items. It learns by playing against itself, against older versions and against the scripted bots: the programs here open
+One network plays every champion, at every level, with any runes and items. It learns by playing against itself and against older versions, no longer against the scripted bots: the programs here open
 `index.html`, play the real game many times faster without pictures, and learn from every decision. What it has learned goes into `index.html` as one long line of numbers, and the game needs nothing else.
 It's told what everybody wears, and a script measures in the game itself what every rune, item and skill does, so it has an idea of a new one before the first fight. Whatever is new gets learned on top of
 what it can do already.
