@@ -49,19 +49,19 @@ function named(j, f) {
 const how = glance ? e => e.how : e => needsAim(e) ? e.s.free ? 7 : 3 : 1;
 
 // ---- which fights ----
-let { plan, names } = first;
+let { plan, names, knows } = first;                        // names: the version in each place, 0 is the newest. knows: how many champions it knows, the first ones in the list
 const results = [], errors = [], broken = (g, e) => errors.push({ fight: g && g.fight, t: g && g.t, error: String(e.stack).split('\n').slice(0, 3).join(' ') });
 const idOf = new Map([w.RUNES, w.SHARDS, w.ITEMS].flatMap(l => Object.entries(l).map(([id, o]) => [o, id]))), keystone = f => f.gear[0] ? idOf.get(Object.getPrototypeOf(f.gear[0])) : null;
 const draw = weights => { let r = Math.random() * weights.reduce((a, b) => a + b, 0); for (let i = 0; i < weights.length; i++) if ((r -= weights[i]) <= 0) return i; return weights.length - 1; };
-const known = p => { if (p.fresh) p.fresh.gear = p.fresh.gear.filter(id => w.GEAR[id]); return p; };
+const known = p => { if (p.gear) p.gear = p.gear.filter(id => w.GEAR[id]); return p; };
 known(plan);
 function next() {
-  const { mix, who, only, fresh } = plan, news = fresh && fresh.gear.length && Math.random() < .44 ? any(fresh.gear) : null, lv = only ? only.lv || any(w.FIGHTS) : news ? any(S.levels(news)) : any(w.FIGHTS), kind = draw(mix);
-  const a = only ? only.who : fresh && fresh.who.length && Math.random() < .25 ? any(fresh.who) : eyes.who[draw(who)], theirs = kind === 1 ? 1 + Math.floor(Math.random() * (versions - 1)) : kind > 1 ? 'hard' : 0, ours = kind === 3 ? 'hard' : 0;
-  const fits = k => news && Math.random() < .5 ? S.having(k, lv, news) : S.meet(k, lv), one = (key, bot) => ({ key, gear: only && key === a && !bot ? S.typical(a, only.key, lv) : fits(key), bot });      // so something new is in a bit under a quarter of all set-ups
-  const all = [one(a, ours)], join = bot => all.push(one(any(eyes.who.filter(k => !all.some(o => o.key === k))), bot));      // no mirrors: every champion only once in a fight
-  join(theirs);
-  if (eyes.team > 1 && Math.random() < 2 / 3) { join(ours); join(theirs); }      // the rest stays one against one, so that it isn't forgotten
+  const { mix, who, foes, only, gear } = plan, news = gear && gear.length && Math.random() < .44 ? any(gear) : null, lv = only ? only.lv || any(w.FIGHTS) : news ? any(S.levels(news)) : any(w.FIGHTS), kind = draw(mix);
+  const nos = [only ? eyes.who.indexOf(only.who) : draw(who)], many = eyes.team > 1 && Math.random() < 2 / 3 ? 4 : 2;      // the rest stays one against one, so that it isn't forgotten
+  while (nos.length < many) nos.push(draw(foes.map((v, n) => nos.includes(n) ? 0 : v)));      // no mirrors: every champion only once in a fight
+  const olds = kind === 1 ? knows.flatMap((n, v) => v && nos.every(no => no < n) ? [v] : []) : [], theirs = kind > 1 ? 'hard' : olds.length ? any(olds) : 0, ours = kind === 3 ? 'hard' : 0;      // an older version only plays those it knows. If there's none, the newest one plays itself
+  const fits = k => news && Math.random() < .5 ? S.having(k, lv, news) : S.meet(k, lv);      // so something new is in a bit under a quarter of all set-ups
+  const all = nos.map((no, i) => { const key = eyes.who[no], bot = i % 2 ? theirs : ours; return { key, gear: only && !i ? S.typical(key, only.key, lv) : fits(key), bot }; });
   if (Math.random() < .5) for (let i = 0; i < all.length; i += 2) [all[i], all[i + 1]] = [all[i + 1], all[i]];
   return { lv, all, names: all.map(o => typeof o.bot === 'number' ? names[o.bot] : o.bot) };
 }
@@ -142,7 +142,7 @@ for (let i = 0; i < groups; i++) { turn(i); send(i, news()); }
 for (;;) {
   const { group, letter, data } = later.shift() || read();
   if (letter.plan) plan = known(letter.plan);
-  if (letter.names) names = letter.names;
+  if (letter.names) ({ names, knows } = letter);
   if (letter.test) test(letter.test, data);
   if (group === NOBODY) continue;
   if (judge) judged(group, data);

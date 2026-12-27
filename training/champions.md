@@ -15,6 +15,9 @@ It lists what the bots will see of him and what's wrong. Ask yourself: is there 
 | A number that goes up and down: fury, Grit, Ferocity, the cooldowns of Jayce's other form | `me.fury = 50` in setup(me). Always a plain number, never a time stamp | the number |
 | What lies or stands somewhere: axe, gate, blade, body, chain | `g.things.push({ owner: me, look: 'axe', x, y, t })`, with `a` if it points somewhere. Two at once need two looks | where it is, time left, direction |
 | The same, if it goes off there when t is up (Mordekaiser's E, Aatrox's chain, Irelia's blades) | also `by: c`, the cast it's from. It hits whoever its skill covers from x, y at angle a | the same, and which ways lead out of it |
+| What lies there and hurts again and again: `beat`, `next`, and `due(foe)` if it only gets bad later | the same, see the engine's `lay()` | the same. When it will have caught up with them, if it moves |
+| A trap: `near`, `arm` | the same. Several of a kind need a look each, `shroom1`, `shroom2` ... Those beyond the ones that the network knows are only missing among his own places | the same: keep out of it once it's ready |
+| Something that the enemy can't see | the same, with `veiled: true` | he sees it, the enemy's bot gets nothing |
 | What goes off around him when an effect ends, like Counter Strike | `r` and `by` on the effect | the same |
 | What flies | shoot(). `gear: true` hides it from every bot, only for what can't hurt | when and how close it passes |
 | A place in the arena that means something to him, like Rengar's bushes | `scenery` of his kit: `{ x, y, w, h }`, all the time or only while it's there. Two kinds of them need a `look` each | who's in there, the way in for both, how big it is, whose it is |
@@ -30,8 +33,11 @@ On each skill, next to what the comment above the roster asks for:
 - `aims(me, foe) { ... }`: only if the good places to aim at are special, as for Lunge. Up to 21 points { x, y }, always as many and in the same order.
 - `whom: ['friend', 'self']`: only for something that isn't for enemies, or not only. Without it, what's aimed is for enemies and what isn't is for himself. Nobody needs it in one against one.
 
-**Names.** The same thing has the same name for everybody: stun, air, root, hush (silence), slow, haste, quick, numb, ghost, parry, evade, shield, drift, stuck, shred (less armor), bare (less magic resist).
+**Names.** The same thing has the same name for everybody: stun, air, root, hush (silence), slow, haste, quick, numb, ghost, parry, evade, shield, drift, stuck, shred (less armor), bare (less magic resist),
+stealth, revealed, blind (attacks miss), fear (runs away), charm and taunt (walks there), ground (no dashes), undying (health stays above 0). The last eight are everybody's from the start, even while only one has them: `SHARED` in eyes.js.
 Everything else needs a name that no other champion uses. **Keys.** Everything he can do goes through walking, attacking and Q W E R.
+**An R that somebody takes from its owner** (Sylas) keeps its name, so his button begins as what's known about the original. What he only has against the one it belongs to (numbers, places, vitals) gets no room of its own, its effects
+are seen as that enemy's.
 **`brain`** has to use every skill and every second press, not brilliantly, but sensibly. The trained bots learn their first steps from it, and are measured against it.
 
 ## Runes and items

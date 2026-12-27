@@ -1,8 +1,8 @@
 {
 "note": [
   "Every rune choice made in more than 10% of games, for the bots to train with. Patch 26.24. All rates are percent.",
-  "role: the lane the numbers are from. It's each champion's main one, but for Yone: he's played more in mid. OP.GG has Rengar only as a jungler.",
-  "From OP.GG's rune pages, 2026-12-24 (ranked, Emerald and above). Not from Lolalytics: its robots.txt rules out use for AI training.",
+  "role: the lane the numbers are from. It's each champion's main one, but for Yone: he's played more in mid. OP.GG has Rengar only as a jungler. Junglers and supports have the runes of that role, too.",
+  "From OP.GG's rune pages, 2026-12-24 for the first 18 champions and 2026-12-27 for the others (ranked, Emerald and above). Not from Lolalytics: its robots.txt rules out use for AI training.",
   "keystones: rate is the share of all games. rows, second and shards: the share of the games with that keystone.",
   "OP.GG only splits its most used full pages by keystone. Those are counted. The rest is estimated from its totals for every single rune, minus those pages. about: true means it's over 10% only with that estimate.",
   "Those totals are from fewer games than the full pages (for most champions about 3000 to 6000), so estimates can be off by several points. A choice the counted pages alone put over 10% is always in.",
@@ -571,6 +571,858 @@
         [{ "id": "shardGrowth", "rate": 91 }] ] } ],
   "pages": [
     { "runes": ["fleetFootwork", null, "alacrity", "cutDown", "suddenImpact", "ultimateHunter", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 33.0 },
-    { "runes": ["conqueror", null, "alacrity", "coupDeGrace", "suddenImpact", "ultimateHunter", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 16.8 } ] }
+    { "runes": ["conqueror", null, "alacrity", "coupDeGrace", "suddenImpact", "ultimateHunter", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 16.8 } ] },
+"vayne": { "role": "bot", "games": 67498,
+  "keystones": [
+    { "id": "lethalTempo", "rate": 71.4,
+      "rows": [
+        [{ "id": null, "rate": 95 }],
+        [{ "id": "alacrity", "rate": 87 }, { "id": "bloodline", "rate": 12, "about": true }],
+        [{ "id": "coupDeGrace", "rate": 74 }, { "id": "cutDown", "rate": 24, "about": true }] ],
+      "second": [
+        { "tree": "resolve", "rate": 77,
+          "pairs": [{ "ids": ["conditioning", "overgrowth"], "rate": 69 }] },
+        { "tree": "inspiration", "rate": 11,
+          "pairs": [{ "ids": [null, "tripleTonic"], "rate": 4 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 98 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 74 }, { "id": "shardHealth", "rate": 25, "about": true }] ] },
+    { "id": "pressTheAttack", "rate": 21.5,
+      "rows": [
+        [{ "id": null, "rate": 94 }],
+        [{ "id": "alacrity", "rate": 85 }, { "id": "bloodline", "rate": 15, "about": true }],
+        [{ "id": "coupDeGrace", "rate": 71 }, { "id": "cutDown", "rate": 26, "about": true }] ],
+      "second": [
+        { "tree": "domination", "rate": 54,
+          "pairs": [{ "ids": [null, "tasteOfBlood"], "rate": 27 }, { "ids": [null, "suddenImpact"], "rate": 18, "about": true }] },
+        { "tree": "resolve", "rate": 37,
+          "pairs": [{ "ids": ["conditioning", "overgrowth"], "rate": 31 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 97 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 72 }, { "id": "shardHealth", "rate": 26, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["lethalTempo", null, "alacrity", "coupDeGrace", "conditioning", "overgrowth", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 43.0 } ] },
+"viktor": { "role": "mid", "games": 92131,
+  "keystones": [
+    { "id": "deathfire", "rate": 91.7,
+      "rows": [
+        [{ "id": "manaflowBand", "rate": 99 }],
+        [{ "id": "transcendence", "rate": 68 }, { "id": "celerity", "rate": 32 }],
+        [{ "id": "scorch", "rate": 98 }] ],
+      "second": [
+        { "tree": "resolve", "rate": 74,
+          "pairs": [{ "ids": ["shieldBash", "bonePlating"], "rate": 68 }] },
+        { "tree": "precision", "rate": 24,
+          "pairs": [{ "ids": ["legendHaste", "cutDown"], "rate": 20 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 96 }],
+        [{ "id": "shardForce", "rate": 81 }, { "id": "shardSpeed", "rate": 19, "about": true }],
+        [{ "id": "shardGrowth", "rate": 62 }, { "id": "shardHealth", "rate": 37 }] ] } ],
+  "pages": [
+    { "runes": ["deathfire", "manaflowBand", "transcendence", "scorch", "shieldBash", "bonePlating", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 45.8 },
+    { "runes": ["deathfire", "manaflowBand", "celerity", "scorch", "legendHaste", "cutDown", "shardAttackSpeed", "shardForce", "shardHealth"], "rate": 10.7 } ] },
+"akali": { "role": "mid", "games": 85259,
+  "keystones": [
+    { "id": "electrocute", "rate": 91.3,
+      "rows": [
+        [{ "id": "suddenImpact", "rate": 99 }],
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "ultimateHunter", "rate": 98 }] ],
+      "second": [
+        { "tree": "resolve", "rate": 75,
+          "pairs": [{ "ids": ["secondWind", "overgrowth"], "rate": 54 }, { "ids": ["bonePlating", "overgrowth"], "rate": 13, "about": true }] },
+        { "tree": "sorcery", "rate": 22,
+          "pairs": [{ "ids": [null, "scorch"], "rate": 21 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 98 }],
+        [{ "id": "shardForce", "rate": 96 }],
+        [{ "id": "shardGrowth", "rate": 72 }, { "id": "shardHealth", "rate": 27 }] ] } ],
+  "pages": [
+    { "runes": ["electrocute", "suddenImpact", null, "ultimateHunter", "secondWind", "overgrowth", "shardForce", "shardForce", "shardGrowth"], "rate": 39.2 },
+    { "runes": ["electrocute", "suddenImpact", null, "ultimateHunter", null, "scorch", "shardForce", "shardForce", "shardGrowth"], "rate": 15.6 } ] },
+"sylas": { "role": "mid", "games": 80294,
+  "keystones": [
+    { "id": "conqueror", "rate": 54.3,
+      "rows": [
+        [{ "id": "presenceOfMind", "rate": 97 }],
+        [{ "id": "legendHaste", "rate": 99 }],
+        [{ "id": "lastStand", "rate": 95 }] ],
+      "second": [
+        { "tree": "resolve", "rate": 88,
+          "pairs": [{ "ids": ["secondWind", "unflinching"], "rate": 62 }, { "ids": ["bonePlating", "unflinching"], "rate": 8 }, { "ids": ["secondWind", "overgrowth"], "rate": 8 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 97 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 68 }, { "id": "shardHealth", "rate": 30 }] ] },
+    { "id": "electrocute", "rate": 45.1,
+      "rows": [
+        [{ "id": "suddenImpact", "rate": 99 }],
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "relentlessHunter", "rate": 80 }, { "id": null, "rate": 12, "about": true }] ],
+      "second": [
+        { "tree": "sorcery", "rate": 57,
+          "pairs": [{ "ids": ["transcendence", "scorch"], "rate": 51 }] },
+        { "tree": "precision", "rate": 27,
+          "pairs": [{ "ids": ["presenceOfMind", "legendHaste"], "rate": 19 }] },
+        { "tree": "resolve", "rate": 16,
+          "pairs": [{ "ids": ["bonePlating", "overgrowth"], "rate": 5 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 98 }],
+        [{ "id": "shardForce", "rate": 100 }],
+        [{ "id": "shardGrowth", "rate": 75 }, { "id": "shardHealth", "rate": 24, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["conqueror", "presenceOfMind", "legendHaste", "lastStand", "secondWind", "unflinching", "shardForce", "shardForce", "shardGrowth"], "rate": 28.7 },
+    { "runes": ["electrocute", "suddenImpact", null, "relentlessHunter", "transcendence", "scorch", "shardForce", "shardForce", "shardGrowth"], "rate": 20.3 } ] },
+"teemo": { "role": "top", "games": 46675,
+  "keystones": [
+    { "id": "pressTheAttack", "rate": 75.0,
+      "rows": [
+        [{ "id": null, "rate": 95 }],
+        [{ "id": "alacrity", "rate": 99 }],
+        [{ "id": "lastStand", "rate": 60 }, { "id": "coupDeGrace", "rate": 23 }, { "id": "cutDown", "rate": 17, "about": true }] ],
+      "second": [
+        { "tree": "resolve", "rate": 66,
+          "pairs": [{ "ids": ["bonePlating", "overgrowth"], "rate": 60 }] },
+        { "tree": "sorcery", "rate": 31,
+          "pairs": [{ "ids": ["manaflowBand", "gatheringStorm"], "rate": 13 }, { "ids": [null, "celerity"], "rate": 7 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 96 }],
+        [{ "id": "shardForce", "rate": 93 }],
+        [{ "id": "shardGrowth", "rate": 80 }, { "id": "shardHealth", "rate": 17, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["pressTheAttack", null, "alacrity", "lastStand", "bonePlating", "overgrowth", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 33.2 } ] },
+"gwen": { "role": "top", "games": 35196,
+  "keystones": [
+    { "id": "conqueror", "rate": 85.0,
+      "rows": [
+        [{ "id": "presenceOfMind", "rate": 85 }, { "id": null, "rate": 15, "about": true }],
+        [{ "id": "alacrity", "rate": 97 }],
+        [{ "id": "lastStand", "rate": 87 }, { "id": "cutDown", "rate": 11, "about": true }] ],
+      "second": [
+        { "tree": "resolve", "rate": 67,
+          "pairs": [{ "ids": ["bonePlating", "unflinching"], "rate": 41 }, { "ids": ["bonePlating", "overgrowth"], "rate": 8 }, { "ids": ["secondWind", "unflinching"], "rate": 7 }] },
+        { "tree": "inspiration", "rate": 26,
+          "pairs": [{ "ids": ["magicalFootwear", "biscuitDelivery"], "rate": 11 }, { "ids": [null, "cosmicInsight"], "rate": 7 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 92 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 75 }, { "id": "shardHealth", "rate": 23, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["conqueror", "presenceOfMind", "alacrity", "lastStand", "bonePlating", "unflinching", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 28.5 } ] },
+"malphite": { "role": "top", "games": 84553,
+  "keystones": [
+    { "id": "arcaneComet", "rate": 72.5,
+      "rows": [
+        [{ "id": "manaflowBand", "rate": 99 }],
+        [{ "id": "transcendence", "rate": 98 }],
+        [{ "id": "scorch", "rate": 99 }] ],
+      "second": [
+        { "tree": "resolve", "rate": 75,
+          "pairs": [{ "ids": ["secondWind", "overgrowth"], "rate": 63 }] },
+        { "tree": "inspiration", "rate": 19,
+          "pairs": [{ "ids": ["biscuitDelivery", "cosmicInsight"], "rate": 18 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 66 }, { "id": "shardForce", "rate": 32 }],
+        [{ "id": "shardGrowth", "rate": 64 }, { "id": "shardForce", "rate": 35 }],
+        [{ "id": "shardGrowth", "rate": 89 }] ] },
+    { "id": "grasp", "rate": 25.4,
+      "rows": [
+        [{ "id": "shieldBash", "rate": 87 }, { "id": null, "rate": 12, "about": true }],
+        [{ "id": "conditioning", "rate": 80 }, { "id": "bonePlating", "rate": 13, "about": true }],
+        [{ "id": "overgrowth", "rate": 95 }] ],
+      "second": [
+        { "tree": "sorcery", "rate": 96,
+          "pairs": [{ "ids": ["manaflowBand", "transcendence"], "rate": 84 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 90 }],
+        [{ "id": "shardGrowth", "rate": 88 }, { "id": "shardForce", "rate": 11, "about": true }],
+        [{ "id": "shardGrowth", "rate": 92 }] ] } ],
+  "pages": [
+    { "runes": ["arcaneComet", "manaflowBand", "transcendence", "scorch", "secondWind", "overgrowth", "shardAttackSpeed", "shardGrowth", "shardGrowth"], "rate": 40.3 },
+    { "runes": ["grasp", "shieldBash", "conditioning", "overgrowth", "manaflowBand", "transcendence", "shardAttackSpeed", "shardGrowth", "shardGrowth"], "rate": 19.8 },
+    { "runes": ["arcaneComet", "manaflowBand", "transcendence", "scorch", "biscuitDelivery", "cosmicInsight", "shardForce", "shardForce", "shardGrowth"], "rate": 11.2 } ] },
+"locke": { "role": "mid", "games": 56614,
+  "keystones": [
+    { "id": "electrocute", "rate": 88.4,
+      "rows": [
+        [{ "id": "suddenImpact", "rate": 99 }],
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "ultimateHunter", "rate": 51 }, { "id": null, "rate": 38 }, { "id": "relentlessHunter", "rate": 11, "about": true }] ],
+      "second": [
+        { "tree": "resolve", "rate": 55,
+          "pairs": [{ "ids": ["bonePlating", "revitalize"], "rate": 46 }] },
+        { "tree": "precision", "rate": 41,
+          "pairs": [{ "ids": [null, "cutDown"], "rate": 33 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 98 }],
+        [{ "id": "shardForce", "rate": 97 }],
+        [{ "id": "shardHealth", "rate": 59 }, { "id": "shardGrowth", "rate": 40 }] ] } ],
+  "pages": [
+    { "runes": ["electrocute", "suddenImpact", null, "ultimateHunter", "bonePlating", "revitalize", "shardForce", "shardForce", "shardGrowth"], "rate": 27.6 },
+    { "runes": ["electrocute", "suddenImpact", null, null, null, "cutDown", "shardForce", "shardForce", "shardHealth"], "rate": 25.7 } ] },
+"ornn": { "role": "top", "games": 43482,
+  "keystones": [
+    { "id": "grasp", "rate": 85.7,
+      "rows": [
+        [{ "id": null, "rate": 81 }, { "id": "fontOfLife", "rate": 19 }],
+        [{ "id": "bonePlating", "rate": 48 }, { "id": "secondWind", "rate": 28 }, { "id": "conditioning", "rate": 23 }],
+        [{ "id": "overgrowth", "rate": 94 }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 49,
+          "pairs": [{ "ids": ["magicalFootwear", "biscuitDelivery"], "rate": 40 }] },
+        { "tree": "sorcery", "rate": 28,
+          "pairs": [{ "ids": ["manaflowBand", "transcendence"], "rate": 23 }] },
+        { "tree": "precision", "rate": 23,
+          "pairs": [{ "ids": [null, "legendHaste"], "rate": 19 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 84 }, { "id": "shardHaste", "rate": 12, "about": true }],
+        [{ "id": "shardGrowth", "rate": 89 }],
+        [{ "id": "shardGrowth", "rate": 89 }] ] },
+    { "id": "summonAery", "rate": 11.5,
+      "rows": [
+        [{ "id": "manaflowBand", "rate": 99 }],
+        [{ "id": "transcendence", "rate": 98 }],
+        [{ "id": "scorch", "rate": 99 }] ],
+      "second": [
+        { "tree": "resolve", "rate": 78,
+          "pairs": [{ "ids": [null, "secondWind"], "rate": 49 }, { "ids": ["secondWind", "overgrowth"], "rate": 17 }] },
+        { "tree": "inspiration", "rate": 14, "about": true,
+          "pairs": [{ "ids": ["magicalFootwear", "biscuitDelivery"], "rate": 5 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 81 }, { "id": "shardHaste", "rate": 14, "about": true }],
+        [{ "id": "shardGrowth", "rate": 83 }, { "id": "shardSpeed", "rate": 11, "about": true }],
+        [{ "id": "shardGrowth", "rate": 84 }, { "id": "shardHealth", "rate": 10, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["grasp", null, "bonePlating", "overgrowth", "magicalFootwear", "biscuitDelivery", "shardAttackSpeed", "shardGrowth", "shardGrowth"], "rate": 26.5 },
+    { "runes": ["grasp", null, "conditioning", "overgrowth", null, "legendHaste", "shardAttackSpeed", "shardGrowth", "shardGrowth"], "rate": 15.9 } ] },
+"wukong": { "role": "jungle", "games": 65072,
+  "keystones": [
+    { "id": "conqueror", "rate": 98.0,
+      "rows": [
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "alacrity", "rate": 97 }],
+        [{ "id": "lastStand", "rate": 72 }, { "id": "coupDeGrace", "rate": 20 }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 79,
+          "pairs": [{ "ids": ["magicalFootwear", "cosmicInsight"], "rate": 75 }] },
+        { "tree": "domination", "rate": 19,
+          "pairs": [{ "ids": ["suddenImpact", "ultimateHunter"], "rate": 17 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 98 }],
+        [{ "id": "shardForce", "rate": 100 }],
+        [{ "id": "shardGrowth", "rate": 89 }] ] } ],
+  "pages": [
+    { "runes": ["conqueror", null, "alacrity", "lastStand", "magicalFootwear", "cosmicInsight", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 58.5 },
+    { "runes": ["conqueror", null, "alacrity", "coupDeGrace", "suddenImpact", "ultimateHunter", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 15.5 } ] },
+"sion": { "role": "jungle", "games": 63115,
+  "keystones": [
+    { "id": "grasp", "rate": 91.1,
+      "rows": [
+        [{ "id": "shieldBash", "rate": 66 }, { "id": null, "rate": 33 }],
+        [{ "id": "conditioning", "rate": 99 }],
+        [{ "id": "overgrowth", "rate": 98 }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 94,
+          "pairs": [{ "ids": [null, "approachVelocity"], "rate": 73 }, { "ids": ["magicalFootwear", "approachVelocity"], "rate": 16, "about": true }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 76 }, { "id": "shardHaste", "rate": 19 }],
+        [{ "id": "shardForce", "rate": 76 }, { "id": "shardGrowth", "rate": 21 }],
+        [{ "id": "shardGrowth", "rate": 93 }] ] } ],
+  "pages": [
+    { "runes": ["grasp", "shieldBash", "conditioning", "overgrowth", null, "approachVelocity", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 27.7 },
+    { "runes": ["grasp", null, "conditioning", "overgrowth", null, "approachVelocity", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 23.6 } ] },
+"hwei": { "role": "mid", "games": 47144,
+  "keystones": [
+    { "id": "arcaneComet", "rate": 65.6,
+      "rows": [
+        [{ "id": "manaflowBand", "rate": 100 }],
+        [{ "id": "transcendence", "rate": 91 }],
+        [{ "id": "scorch", "rate": 92 }] ],
+      "second": [
+        { "tree": "precision", "rate": 83,
+          "pairs": [{ "ids": ["legendHaste", "cutDown"], "rate": 71 }, { "ids": ["presenceOfMind", "cutDown"], "rate": 7 }] },
+        { "tree": "inspiration", "rate": 10,
+          "pairs": [{ "ids": ["biscuitDelivery", "cosmicInsight"], "rate": 7 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 84 }, { "id": "shardForce", "rate": 13, "about": true }],
+        [{ "id": "shardForce", "rate": 88 }, { "id": "shardSpeed", "rate": 11, "about": true }],
+        [{ "id": "shardGrowth", "rate": 77 }, { "id": "shardHealth", "rate": 22, "about": true }] ] },
+    { "id": "deathfire", "rate": 24.2,
+      "rows": [
+        [{ "id": "manaflowBand", "rate": 100 }],
+        [{ "id": "transcendence", "rate": 92 }],
+        [{ "id": "scorch", "rate": 93 }] ],
+      "second": [
+        { "tree": "precision", "rate": 93,
+          "pairs": [{ "ids": ["legendHaste", "cutDown"], "rate": 81 }, { "ids": ["presenceOfMind", "cutDown"], "rate": 6 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 91 }],
+        [{ "id": "shardForce", "rate": 90 }, { "id": "shardSpeed", "rate": 10, "about": true }],
+        [{ "id": "shardGrowth", "rate": 81 }, { "id": "shardHealth", "rate": 18, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["arcaneComet", "manaflowBand", "transcendence", "scorch", "legendHaste", "cutDown", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 33.7 },
+    { "runes": ["deathfire", "manaflowBand", "transcendence", "scorch", "legendHaste", "cutDown", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 15.9 } ] },
+"gragas": { "role": "top", "games": 31787,
+  "keystones": [
+    { "id": "stormraider", "rate": 74.3,
+      "rows": [
+        [{ "id": "manaflowBand", "rate": 99 }],
+        [{ "id": "transcendence", "rate": 98 }],
+        [{ "id": "scorch", "rate": 82 }, { "id": "gatheringStorm", "rate": 18, "about": true }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 78,
+          "pairs": [{ "ids": ["biscuitDelivery", "cosmicInsight"], "rate": 61 }, { "ids": ["tripleTonic", "cosmicInsight"], "rate": 7 }] },
+        { "tree": "precision", "rate": 16,
+          "pairs": [{ "ids": ["legendHaste", "cutDown"], "rate": 9 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 84 }, { "id": "shardHaste", "rate": 12, "about": true }],
+        [{ "id": "shardForce", "rate": 97 }],
+        [{ "id": "shardGrowth", "rate": 80 }, { "id": "shardHealth", "rate": 18, "about": true }] ] },
+    { "id": "arcaneComet", "rate": 15.1,
+      "rows": [
+        [{ "id": "manaflowBand", "rate": 99 }],
+        [{ "id": "transcendence", "rate": 97 }],
+        [{ "id": "scorch", "rate": 84 }, { "id": "gatheringStorm", "rate": 15, "about": true }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 64,
+          "pairs": [{ "ids": ["biscuitDelivery", "cosmicInsight"], "rate": 55 }] },
+        { "tree": "domination", "rate": 24, "about": true,
+          "pairs": [{ "ids": ["suddenImpact", "ultimateHunter"], "rate": 15, "about": true }] },
+        { "tree": "resolve", "rate": 12, "about": true,
+          "pairs": [{ "ids": ["bonePlating", "overgrowth"], "rate": 2 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 79 }, { "id": "shardHaste", "rate": 15, "about": true }],
+        [{ "id": "shardForce", "rate": 96 }],
+        [{ "id": "shardGrowth", "rate": 69 }, { "id": "shardHealth", "rate": 28, "about": true }] ] },
+    { "id": "grasp", "rate": 10.9,
+      "rows": [
+        [{ "id": null, "rate": 95 }],
+        [{ "id": "secondWind", "rate": 82 }, { "id": "bonePlating", "rate": 14, "about": true }],
+        [{ "id": "overgrowth", "rate": 86 }] ],
+      "second": [
+        { "tree": "sorcery", "rate": 68,
+          "pairs": [{ "ids": ["manaflowBand", "scorch"], "rate": 56 }] },
+        { "tree": "inspiration", "rate": 22, "about": true,
+          "pairs": [{ "ids": ["tripleTonic", "cosmicInsight"], "rate": 6 }] },
+        { "tree": "domination", "rate": 10, "about": true,
+          "pairs": [{ "ids": ["suddenImpact", "ultimateHunter"], "rate": 7 }] } ],
+      "shards": [
+        [{ "id": "shardHaste", "rate": 67 }, { "id": "shardForce", "rate": 27, "about": true }],
+        [{ "id": "shardForce", "rate": 95 }],
+        [{ "id": "shardGrowth", "rate": 71 }, { "id": "shardHealth", "rate": 26, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["stormraider", "manaflowBand", "transcendence", "scorch", "biscuitDelivery", "cosmicInsight", "shardForce", "shardForce", "shardGrowth"], "rate": 40.4 } ] },
+"riven": { "role": "top", "games": 33653,
+  "keystones": [
+    { "id": "conqueror", "rate": 98.7,
+      "rows": [
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "legendHaste", "rate": 96 }],
+        [{ "id": "lastStand", "rate": 95 }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 70,
+          "pairs": [{ "ids": [null, "jackOfAllTrades"], "rate": 61 }] },
+        { "tree": "sorcery", "rate": 15,
+          "pairs": [{ "ids": [null, "transcendence"], "rate": 13 }] },
+        { "tree": "resolve", "rate": 13,
+          "pairs": [{ "ids": ["shieldBash", "bonePlating"], "rate": 7 }] } ],
+      "shards": [
+        [{ "id": "shardHaste", "rate": 69 }, { "id": "shardForce", "rate": 29 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 70 }, { "id": "shardHealth", "rate": 27 }] ] } ],
+  "pages": [
+    { "runes": ["conqueror", null, "legendHaste", "lastStand", null, "jackOfAllTrades", "shardHaste", "shardForce", "shardGrowth"], "rate": 40.7 },
+    { "runes": ["conqueror", null, "legendHaste", "lastStand", null, "transcendence", "shardForce", "shardForce", "shardGrowth"], "rate": 10.1 } ] },
+"zaahen": { "role": "top", "games": 47707,
+  "keystones": [
+    { "id": "conqueror", "rate": 58.1,
+      "rows": [
+        [{ "id": null, "rate": 99 }],
+        [{ "id": "legendHaste", "rate": 77 }, { "id": "alacrity", "rate": 23, "about": true }],
+        [{ "id": "coupDeGrace", "rate": 60 }, { "id": "lastStand", "rate": 37, "about": true }] ],
+      "second": [
+        { "tree": "resolve", "rate": 100,
+          "pairs": [{ "ids": ["bonePlating", "revitalize"], "rate": 69 }, { "ids": ["secondWind", "revitalize"], "rate": 13, "about": true }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 95 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardHealth", "rate": 86 }, { "id": "shardGrowth", "rate": 12, "about": true }] ] },
+    { "id": "grasp", "rate": 25.1,
+      "rows": [
+        [{ "id": null, "rate": 99 }],
+        [{ "id": "secondWind", "rate": 76 }, { "id": "bonePlating", "rate": 22, "about": true }],
+        [{ "id": "revitalize", "rate": 80 }, { "id": "overgrowth", "rate": 14, "about": true }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 66,
+          "pairs": [{ "ids": ["biscuitDelivery", "cosmicInsight"], "rate": 58 }] },
+        { "tree": "precision", "rate": 12,
+          "pairs": [{ "ids": ["alacrity", "lastStand"], "rate": 3 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 92 }],
+        [{ "id": "shardForce", "rate": 98 }],
+        [{ "id": "shardHealth", "rate": 78 }, { "id": "shardGrowth", "rate": 19, "about": true }] ] },
+    { "id": "hailOfBlades", "rate": 16.7,
+      "rows": [
+        [{ "id": "suddenImpact", "rate": 97 }],
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "ultimateHunter", "rate": 88 }] ],
+      "second": [
+        { "tree": "sorcery", "rate": 86,
+          "pairs": [{ "ids": [null, "transcendence"], "rate": 76 }] },
+        { "tree": "resolve", "rate": 14,
+          "pairs": [{ "ids": ["bonePlating", "revitalize"], "rate": 4 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 78 }, { "id": "shardAttackSpeed", "rate": 22, "about": true }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 73 }, { "id": "shardHealth", "rate": 25 }] ] } ],
+  "pages": [
+    { "runes": ["conqueror", null, "legendHaste", "coupDeGrace", "bonePlating", "revitalize", "shardAttackSpeed", "shardForce", "shardHealth"], "rate": 32.2 },
+    { "runes": ["grasp", null, "secondWind", "revitalize", "biscuitDelivery", "cosmicInsight", "shardAttackSpeed", "shardForce", "shardHealth"], "rate": 10.2 },
+    { "runes": ["hailOfBlades", "suddenImpact", null, "ultimateHunter", null, "transcendence", "shardForce", "shardForce", "shardGrowth"], "rate": 10.0 } ] },
+"warwick": { "role": "jungle", "games": 34398,
+  "keystones": [
+    { "id": "lethalTempo", "rate": 82.2,
+      "rows": [
+        [{ "id": null, "rate": 99 }],
+        [{ "id": "alacrity", "rate": 98 }],
+        [{ "id": "lastStand", "rate": 92 }] ],
+      "second": [
+        { "tree": "sorcery", "rate": 81,
+          "pairs": [{ "ids": [null, "celerity"], "rate": 75 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 97 }],
+        [{ "id": "shardForce", "rate": 96 }],
+        [{ "id": "shardGrowth", "rate": 83 }, { "id": "shardTenacity", "rate": 10, "about": true }] ] },
+    { "id": "pressTheAttack", "rate": 16.4,
+      "rows": [
+        [{ "id": null, "rate": 99 }],
+        [{ "id": "alacrity", "rate": 96 }],
+        [{ "id": "lastStand", "rate": 87 }] ],
+      "second": [
+        { "tree": "sorcery", "rate": 62,
+          "pairs": [{ "ids": [null, "celerity"], "rate": 58 }] },
+        { "tree": "domination", "rate": 30,
+          "pairs": [{ "ids": [null, "relentlessHunter"], "rate": 18 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 94 }],
+        [{ "id": "shardForce", "rate": 95 }],
+        [{ "id": "shardGrowth", "rate": 84 }, { "id": "shardTenacity", "rate": 11, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["lethalTempo", null, "alacrity", "lastStand", null, "celerity", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 53.7 } ] },
+"quinn": { "role": "top", "games": 11382,
+  "keystones": [
+    { "id": "electrocute", "rate": 65.5,
+      "rows": [
+        [{ "id": "suddenImpact", "rate": 98 }],
+        [{ "id": null, "rate": 100 }],
+        [{ "id": null, "rate": 94 }] ],
+      "second": [
+        { "tree": "sorcery", "rate": 83,
+          "pairs": [{ "ids": ["absoluteFocus", "gatheringStorm"], "rate": 59 }, { "ids": ["celerity", "scorch"], "rate": 8 }, { "ids": [null, "celerity"], "rate": 5 }] },
+        { "tree": "precision", "rate": 14,
+          "pairs": [{ "ids": ["alacrity", "cutDown"], "rate": 9 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 95 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 76 }, { "id": "shardHealth", "rate": 22, "about": true }] ] },
+    { "id": "pressTheAttack", "rate": 21.9,
+      "rows": [
+        [{ "id": null, "rate": 87 }, { "id": "presenceOfMind", "rate": 13, "about": true }],
+        [{ "id": "alacrity", "rate": 54, "about": true }, { "id": "bloodline", "rate": 45 }],
+        [{ "id": "cutDown", "rate": 85 }, { "id": "coupDeGrace", "rate": 14, "about": true }] ],
+      "second": [
+        { "tree": "domination", "rate": 54,
+          "pairs": [{ "ids": [null, "tasteOfBlood"], "rate": 36 }, { "ids": [null, "suddenImpact"], "rate": 14, "about": true }] },
+        { "tree": "sorcery", "rate": 25,
+          "pairs": [{ "ids": [null, "celerity"], "rate": 7 }, { "ids": ["celerity", "scorch"], "rate": 6 }] },
+        { "tree": "resolve", "rate": 18, "about": true,
+          "pairs": [{ "ids": ["bonePlating", "overgrowth"], "rate": 13, "about": true }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 90 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 71 }, { "id": "shardHealth", "rate": 25, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["electrocute", "suddenImpact", null, null, "absoluteFocus", "gatheringStorm", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 35.8 } ] },
+"vladimir": { "role": "mid", "games": 51625,
+  "keystones": [
+    { "id": "stormraider", "rate": 73.6,
+      "rows": [
+        [{ "id": null, "rate": 98 }],
+        [{ "id": "transcendence", "rate": 98 }],
+        [{ "id": "gatheringStorm", "rate": 94 }] ],
+      "second": [
+        { "tree": "precision", "rate": 96,
+          "pairs": [{ "ids": ["legendHaste", "lastStand"], "rate": 77 }, { "ids": ["legendHaste", "cutDown"], "rate": 18 }] } ],
+      "shards": [
+        [{ "id": "shardHaste", "rate": 96 }],
+        [{ "id": "shardForce", "rate": 91 }],
+        [{ "id": "shardGrowth", "rate": 90 }] ] },
+    { "id": "deathfire", "rate": 17.2,
+      "rows": [
+        [{ "id": null, "rate": 98 }],
+        [{ "id": "transcendence", "rate": 97 }],
+        [{ "id": "gatheringStorm", "rate": 81 }, { "id": "scorch", "rate": 19 }] ],
+      "second": [
+        { "tree": "precision", "rate": 96,
+          "pairs": [{ "ids": ["legendHaste", "lastStand"], "rate": 81 }, { "ids": ["legendHaste", "cutDown"], "rate": 13, "about": true }] } ],
+      "shards": [
+        [{ "id": "shardHaste", "rate": 95 }],
+        [{ "id": "shardForce", "rate": 93 }],
+        [{ "id": "shardGrowth", "rate": 86 }, { "id": "shardHealth", "rate": 13, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["stormraider", null, "transcendence", "gatheringStorm", "legendHaste", "lastStand", "shardHaste", "shardForce", "shardGrowth"], "rate": 49.4 },
+    { "runes": ["deathfire", null, "transcendence", "gatheringStorm", "legendHaste", "lastStand", "shardHaste", "shardForce", "shardGrowth"], "rate": 11.1 } ] },
+"shen": { "role": "top", "games": 38679,
+  "keystones": [
+    { "id": "grasp", "rate": 97.2,
+      "rows": [
+        [{ "id": "shieldBash", "rate": 99 }],
+        [{ "id": "secondWind", "rate": 88 }],
+        [{ "id": "overgrowth", "rate": 67 }, { "id": "revitalize", "rate": 31 }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 61,
+          "pairs": [{ "ids": ["biscuitDelivery", "approachVelocity"], "rate": 55 }] },
+        { "tree": "domination", "rate": 35,
+          "pairs": [{ "ids": ["cheapShot", "ultimateHunter"], "rate": 30 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 91 }],
+        [{ "id": "shardGrowth", "rate": 61 }, { "id": "shardForce", "rate": 36 }],
+        [{ "id": "shardGrowth", "rate": 83 }, { "id": "shardHealth", "rate": 13, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["grasp", "shieldBash", "secondWind", "overgrowth", "biscuitDelivery", "approachVelocity", "shardAttackSpeed", "shardGrowth", "shardGrowth"], "rate": 36.7 },
+    { "runes": ["grasp", "shieldBash", "secondWind", "revitalize", "cheapShot", "ultimateHunter", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 23.4 } ] },
+"kled": { "role": "top", "games": 21789,
+  "keystones": [
+    { "id": "conqueror", "rate": 78.0,
+      "rows": [
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "alacrity", "rate": 97 }],
+        [{ "id": "lastStand", "rate": 96 }] ],
+      "second": [
+        { "tree": "resolve", "rate": 78,
+          "pairs": [{ "ids": [null, "bonePlating"], "rate": 51 }, { "ids": [null, "secondWind"], "rate": 18 }] },
+        { "tree": "domination", "rate": 11,
+          "pairs": [{ "ids": [null, "suddenImpact"], "rate": 8 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 78 }, { "id": "shardForce", "rate": 22 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 69 }, { "id": "shardHealth", "rate": 27, "about": true }] ] },
+    { "id": "grasp", "rate": 18.2,
+      "rows": [
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "secondWind", "rate": 75 }, { "id": "bonePlating", "rate": 20, "about": true }],
+        [{ "id": "overgrowth", "rate": 85 }, { "id": "unflinching", "rate": 15, "about": true }] ],
+      "second": [
+        { "tree": "precision", "rate": 100,
+          "pairs": [{ "ids": ["alacrity", "lastStand"], "rate": 74 }, { "ids": [null, "lastStand"], "rate": 10 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 68 }, { "id": "shardAttackSpeed", "rate": 32 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 76 }, { "id": "shardHealth", "rate": 20, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["conqueror", null, "alacrity", "lastStand", null, "bonePlating", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 30.8 } ] },
+"urgot": { "role": "top", "games": 26066,
+  "keystones": [
+    { "id": "pressTheAttack", "rate": 82.8,
+      "rows": [
+        [{ "id": null, "rate": 99 }],
+        [{ "id": "legendHaste", "rate": 50 }, { "id": "bloodline", "rate": 48 }],
+        [{ "id": "lastStand", "rate": 73 }, { "id": "cutDown", "rate": 23, "about": true }] ],
+      "second": [
+        { "tree": "resolve", "rate": 58,
+          "pairs": [{ "ids": ["bonePlating", "overgrowth"], "rate": 44 }] },
+        { "tree": "inspiration", "rate": 37,
+          "pairs": [{ "ids": ["magicalFootwear", "approachVelocity"], "rate": 18 }, { "ids": ["tripleTonic", "approachVelocity"], "rate": 11, "about": true }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 94 }],
+        [{ "id": "shardForce", "rate": 96 }],
+        [{ "id": "shardGrowth", "rate": 82 }, { "id": "shardHealth", "rate": 14, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["pressTheAttack", null, "legendHaste", "lastStand", "bonePlating", "overgrowth", "shardForce", "shardForce", "shardGrowth"], "rate": 28.4 } ] },
+"poppy": { "role": "support", "games": 21822,
+  "keystones": [
+    { "id": "aftershock", "rate": 58.1,
+      "rows": [
+        [{ "id": "fontOfLife", "rate": 95 }],
+        [{ "id": "bonePlating", "rate": 93 }],
+        [{ "id": "unflinching", "rate": 94 }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 86,
+          "pairs": [{ "ids": [null, "cosmicInsight"], "rate": 82 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 88 }],
+        [{ "id": "shardForce", "rate": 76 }, { "id": "shardSpeed", "rate": 21, "about": true }],
+        [{ "id": "shardGrowth", "rate": 67 }, { "id": "shardHealth", "rate": 30 }] ] },
+    { "id": "hailOfBlades", "rate": 32.6,
+      "rows": [
+        [{ "id": "suddenImpact", "rate": 97 }],
+        [{ "id": null, "rate": 100 }],
+        [{ "id": null, "rate": 80 }, { "id": "relentlessHunter", "rate": 19, "about": true }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 74,
+          "pairs": [{ "ids": [null, "cosmicInsight"], "rate": 71 }] },
+        { "tree": "precision", "rate": 26,
+          "pairs": [{ "ids": [null, "coupDeGrace"], "rate": 22 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 93 }],
+        [{ "id": "shardForce", "rate": 89 }],
+        [{ "id": "shardGrowth", "rate": 79 }, { "id": "shardHealth", "rate": 18, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["aftershock", "fontOfLife", "bonePlating", "unflinching", null, "cosmicInsight", "shardForce", "shardForce", "shardGrowth"], "rate": 35.0 },
+    { "runes": ["hailOfBlades", "suddenImpact", null, null, null, "cosmicInsight", "shardForce", "shardForce", "shardGrowth"], "rate": 17.8 } ] },
+"udyr": { "role": "jungle", "games": 21186,
+  "keystones": [
+    { "id": "pressTheAttack", "rate": 39.1,
+      "rows": [
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "legendHaste", "rate": 84 }, { "id": "alacrity", "rate": 15, "about": true }],
+        [{ "id": "coupDeGrace", "rate": 61 }, { "id": "lastStand", "rate": 23 }, { "id": "cutDown", "rate": 16, "about": true }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 79,
+          "pairs": [{ "ids": ["magicalFootwear", "approachVelocity"], "rate": 58 }, { "ids": [null, "approachVelocity"], "rate": 13, "about": true }] },
+        { "tree": "sorcery", "rate": 15,
+          "pairs": [{ "ids": [null, "celerity"], "rate": 9 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 84 }, { "id": "shardAttackSpeed", "rate": 16, "about": true }],
+        [{ "id": "shardForce", "rate": 96 }],
+        [{ "id": "shardGrowth", "rate": 75 }, { "id": "shardTenacity", "rate": 17, "about": true }] ] },
+    { "id": "conqueror", "rate": 36.9,
+      "rows": [
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "legendHaste", "rate": 89 }],
+        [{ "id": "lastStand", "rate": 69 }, { "id": "coupDeGrace", "rate": 19, "about": true }, { "id": "cutDown", "rate": 12, "about": true }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 70,
+          "pairs": [{ "ids": ["magicalFootwear", "approachVelocity"], "rate": 51 }, { "ids": [null, "approachVelocity"], "rate": 10, "about": true }] },
+        { "tree": "sorcery", "rate": 29,
+          "pairs": [{ "ids": [null, "celerity"], "rate": 23 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 72 }, { "id": "shardAttackSpeed", "rate": 28 }],
+        [{ "id": "shardForce", "rate": 97 }],
+        [{ "id": "shardGrowth", "rate": 82 }, { "id": "shardTenacity", "rate": 12, "about": true }] ] },
+    { "id": "stormraider", "rate": 10.1,
+      "rows": [
+        [{ "id": "axiomArcanist", "rate": 60, "about": true }, { "id": null, "rate": 39, "about": true }],
+        [{ "id": "celerity", "rate": 82 }, { "id": "absoluteFocus", "rate": 13, "about": true }],
+        [{ "id": null, "rate": 66 }, { "id": "gatheringStorm", "rate": 34, "about": true }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 41,
+          "pairs": [{ "ids": [null, "approachVelocity"], "rate": 20, "about": true }, { "ids": ["magicalFootwear", "approachVelocity"], "rate": 13, "about": true }] },
+        { "tree": "precision", "rate": 30, "about": true,
+          "pairs": [{ "ids": [null, "legendHaste"], "rate": 11, "about": true }] },
+        { "tree": "resolve", "rate": 20, "about": true,
+          "pairs": [{ "ids": ["conditioning", "unflinching"], "rate": 5 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 72 }, { "id": "shardAttackSpeed", "rate": 27, "about": true }],
+        [{ "id": "shardForce", "rate": 92 }],
+        [{ "id": "shardGrowth", "rate": 61 }, { "id": "shardTenacity", "rate": 24, "about": true }, { "id": "shardHealth", "rate": 15, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["conqueror", null, "legendHaste", "lastStand", "magicalFootwear", "approachVelocity", "shardForce", "shardForce", "shardGrowth"], "rate": 13.7 },
+    { "runes": ["pressTheAttack", null, "legendHaste", "coupDeGrace", "magicalFootwear", "approachVelocity", "shardForce", "shardForce", "shardGrowth"], "rate": 11.5 } ] },
+"trundle": { "role": "top", "games": 18839,
+  "keystones": [
+    { "id": "lethalTempo", "rate": 85.6,
+      "rows": [
+        [{ "id": null, "rate": 98 }],
+        [{ "id": "alacrity", "rate": 97 }],
+        [{ "id": "lastStand", "rate": 90 }] ],
+      "second": [
+        { "tree": "resolve", "rate": 95,
+          "pairs": [{ "ids": [null, "bonePlating"], "rate": 76 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 98 }],
+        [{ "id": "shardForce", "rate": 97 }],
+        [{ "id": "shardGrowth", "rate": 79 }, { "id": "shardHealth", "rate": 19, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["lethalTempo", null, "alacrity", "lastStand", null, "bonePlating", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 57.2 } ] },
+"pantheon": { "role": "top", "games": 39639,
+  "keystones": [
+    { "id": "conqueror", "rate": 48.4,
+      "rows": [
+        [{ "id": "presenceOfMind", "rate": 84 }, { "id": null, "rate": 16, "about": true }],
+        [{ "id": "legendHaste", "rate": 93 }],
+        [{ "id": "lastStand", "rate": 71 }, { "id": "cutDown", "rate": 21, "about": true }] ],
+      "second": [
+        { "tree": "sorcery", "rate": 73,
+          "pairs": [{ "ids": ["transcendence", "scorch"], "rate": 45 }, { "ids": ["manaflowBand", "scorch"], "rate": 21, "about": true }] },
+        { "tree": "resolve", "rate": 27,
+          "pairs": [{ "ids": ["conditioning", "overgrowth"], "rate": 13 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 76 }, { "id": "shardAttackSpeed", "rate": 23 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 72 }, { "id": "shardHealth", "rate": 26, "about": true }] ] },
+    { "id": "stormraider", "rate": 31.3,
+      "rows": [
+        [{ "id": "manaflowBand", "rate": 92 }],
+        [{ "id": "transcendence", "rate": 89 }],
+        [{ "id": "scorch", "rate": 97 }] ],
+      "second": [
+        { "tree": "precision", "rate": 69,
+          "pairs": [{ "ids": [null, "cutDown"], "rate": 46 }, { "ids": ["legendHaste", "cutDown"], "rate": 9 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 88 }, { "id": "shardAttackSpeed", "rate": 11, "about": true }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardHealth", "rate": 68 }, { "id": "shardGrowth", "rate": 30 }] ] },
+    { "id": "pressTheAttack", "rate": 19.0,
+      "rows": [
+        [{ "id": "presenceOfMind", "rate": 81 }, { "id": null, "rate": 19, "about": true }],
+        [{ "id": "legendHaste", "rate": 94 }],
+        [{ "id": "lastStand", "rate": 70 }, { "id": "cutDown", "rate": 21, "about": true }] ],
+      "second": [
+        { "tree": "sorcery", "rate": 91,
+          "pairs": [{ "ids": ["transcendence", "scorch"], "rate": 64 }, { "ids": ["manaflowBand", "scorch"], "rate": 21, "about": true }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 94 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardGrowth", "rate": 73 }, { "id": "shardHealth", "rate": 26, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["conqueror", "presenceOfMind", "legendHaste", "lastStand", "transcendence", "scorch", "shardForce", "shardForce", "shardGrowth"], "rate": 19.0 },
+    { "runes": ["pressTheAttack", "presenceOfMind", "legendHaste", "lastStand", "transcendence", "scorch", "shardForce", "shardForce", "shardGrowth"], "rate": 11.0 } ] },
+"kennen": { "role": "top", "games": 30205,
+  "keystones": [
+    { "id": "electrocute", "rate": 67.0,
+      "rows": [
+        [{ "id": "tasteOfBlood", "rate": 95 }],
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "ultimateHunter", "rate": 99 }] ],
+      "second": [
+        { "tree": "sorcery", "rate": 78,
+          "pairs": [{ "ids": ["absoluteFocus", "scorch"], "rate": 62 }] },
+        { "tree": "inspiration", "rate": 11,
+          "pairs": [{ "ids": ["tripleTonic", "cosmicInsight"], "rate": 9 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 96 }],
+        [{ "id": "shardForce", "rate": 98 }],
+        [{ "id": "shardGrowth", "rate": 72 }, { "id": "shardHealth", "rate": 27 }] ] },
+    { "id": "firstStrike", "rate": 11.9,
+      "rows": [
+        [{ "id": "magicalFootwear", "rate": 66 }, { "id": null, "rate": 34 }],
+        [{ "id": null, "rate": 54 }, { "id": "tripleTonic", "rate": 42 }],
+        [{ "id": "cosmicInsight", "rate": 97 }] ],
+      "second": [
+        { "tree": "domination", "rate": 83,
+          "pairs": [{ "ids": ["tasteOfBlood", "ultimateHunter"], "rate": 79 }] },
+        { "tree": "resolve", "rate": 11, "about": true,
+          "pairs": [{ "ids": ["bonePlating", "overgrowth"], "rate": 5 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 96 }],
+        [{ "id": "shardForce", "rate": 98 }],
+        [{ "id": "shardGrowth", "rate": 78 }, { "id": "shardHealth", "rate": 21, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["electrocute", "tasteOfBlood", null, "ultimateHunter", "absoluteFocus", "scorch", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 37.4 } ] },
+"tryndamere": { "role": "top", "games": 34216,
+  "keystones": [
+    { "id": "hailOfBlades", "rate": 56.4,
+      "rows": [
+        [{ "id": "suddenImpact", "rate": 99 }],
+        [{ "id": null, "rate": 100 }],
+        [{ "id": null, "rate": 69 }, { "id": "ultimateHunter", "rate": 31 }] ],
+      "second": [
+        { "tree": "precision", "rate": 98,
+          "pairs": [{ "ids": ["alacrity", "lastStand"], "rate": 95 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 67 }, { "id": "shardAttackSpeed", "rate": 33 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardHealth", "rate": 92 }] ] },
+    { "id": "lethalTempo", "rate": 31.7,
+      "rows": [
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "alacrity", "rate": 98 }],
+        [{ "id": "lastStand", "rate": 98 }] ],
+      "second": [
+        { "tree": "resolve", "rate": 63,
+          "pairs": [{ "ids": [null, "secondWind"], "rate": 43 }, { "ids": [null, "bonePlating"], "rate": 5 }] },
+        { "tree": "inspiration", "rate": 28,
+          "pairs": [{ "ids": ["tripleTonic", "approachVelocity"], "rate": 17 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 92 }],
+        [{ "id": "shardForce", "rate": 98 }],
+        [{ "id": "shardHealth", "rate": 81 }, { "id": "shardTenacity", "rate": 12, "about": true }] ] },
+    { "id": "grasp", "rate": 10.7,
+      "rows": [
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "secondWind", "rate": 90 }],
+        [{ "id": "revitalize", "rate": 89 }] ],
+      "second": [
+        { "tree": "precision", "rate": 97,
+          "pairs": [{ "ids": ["alacrity", "lastStand"], "rate": 94 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 95 }],
+        [{ "id": "shardForce", "rate": 99 }],
+        [{ "id": "shardHealth", "rate": 78 }, { "id": "shardTenacity", "rate": 11, "about": true }, { "id": "shardGrowth", "rate": 11, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["hailOfBlades", "suddenImpact", null, null, "alacrity", "lastStand", "shardForce", "shardForce", "shardHealth"], "rate": 31.2 },
+    { "runes": ["lethalTempo", null, "alacrity", "lastStand", null, "secondWind", "shardAttackSpeed", "shardForce", "shardHealth"], "rate": 12.7 } ] },
+"qiyana": { "role": "jungle", "games": 57433,
+  "keystones": [
+    { "id": "firstStrike", "rate": 91.7,
+      "rows": [
+        [{ "id": null, "rate": 58 }, { "id": "magicalFootwear", "rate": 42 }],
+        [{ "id": "tripleTonic", "rate": 100 }],
+        [{ "id": "cosmicInsight", "rate": 100 }] ],
+      "second": [
+        { "tree": "domination", "rate": 97,
+          "pairs": [{ "ids": ["suddenImpact", "ultimateHunter"], "rate": 56 }, { "ids": [null, "suddenImpact"], "rate": 40 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 98 }],
+        [{ "id": "shardForce", "rate": 100 }],
+        [{ "id": "shardGrowth", "rate": 66 }, { "id": "shardHealth", "rate": 34 }] ] } ],
+  "pages": [
+    { "runes": ["firstStrike", "magicalFootwear", "tripleTonic", "cosmicInsight", "suddenImpact", "ultimateHunter", "shardForce", "shardForce", "shardGrowth"], "rate": 37.2 },
+    { "runes": ["firstStrike", null, "tripleTonic", "cosmicInsight", null, "suddenImpact", "shardForce", "shardForce", "shardHealth"], "rate": 18.1 },
+    { "runes": ["firstStrike", null, "tripleTonic", "cosmicInsight", null, "suddenImpact", "shardForce", "shardForce", "shardGrowth"], "rate": 12.7 } ] },
+"leesin": { "role": "jungle", "games": 162660,
+  "keystones": [
+    { "id": "conqueror", "rate": 95.6,
+      "rows": [
+        [{ "id": null, "rate": 100 }],
+        [{ "id": "alacrity", "rate": 98 }],
+        [{ "id": "coupDeGrace", "rate": 87 }, { "id": "cutDown", "rate": 10, "about": true }] ],
+      "second": [
+        { "tree": "inspiration", "rate": 84,
+          "pairs": [{ "ids": ["magicalFootwear", "cosmicInsight"], "rate": 82 }] },
+        { "tree": "domination", "rate": 14,
+          "pairs": [{ "ids": [null, "suddenImpact"], "rate": 12 }] } ],
+      "shards": [
+        [{ "id": "shardAttackSpeed", "rate": 97 }],
+        [{ "id": "shardForce", "rate": 100 }],
+        [{ "id": "shardGrowth", "rate": 81 }, { "id": "shardHealth", "rate": 17 }] ] } ],
+  "pages": [
+    { "runes": ["conqueror", null, "alacrity", "coupDeGrace", "magicalFootwear", "cosmicInsight", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 58.1 },
+    { "runes": ["conqueror", null, "alacrity", "coupDeGrace", null, "suddenImpact", "shardAttackSpeed", "shardForce", "shardGrowth"], "rate": 11.5 } ] },
+"rumble": { "role": "top", "games": 19908,
+  "keystones": [
+    { "id": "deathfire", "rate": 70.8,
+      "rows": [
+        [{ "id": null, "rate": 96 }],
+        [{ "id": "absoluteFocus", "rate": 78 }, { "id": "celerity", "rate": 11, "about": true }, { "id": "transcendence", "rate": 11, "about": true }],
+        [{ "id": "scorch", "rate": 98 }] ],
+      "second": [
+        { "tree": "resolve", "rate": 79,
+          "pairs": [{ "ids": ["bonePlating", "unflinching"], "rate": 61 }] },
+        { "tree": "inspiration", "rate": 14,
+          "pairs": [{ "ids": ["tripleTonic", "cosmicInsight"], "rate": 13, "about": true }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 75 }, { "id": "shardHaste", "rate": 25, "about": true }],
+        [{ "id": "shardForce", "rate": 97 }],
+        [{ "id": "shardGrowth", "rate": 65 }, { "id": "shardHealth", "rate": 34 }] ] },
+    { "id": "arcaneComet", "rate": 19.5,
+      "rows": [
+        [{ "id": null, "rate": 96 }],
+        [{ "id": "absoluteFocus", "rate": 81 }],
+        [{ "id": "scorch", "rate": 98 }] ],
+      "second": [
+        { "tree": "resolve", "rate": 63,
+          "pairs": [{ "ids": ["bonePlating", "unflinching"], "rate": 46 }] },
+        { "tree": "domination", "rate": 29,
+          "pairs": [{ "ids": ["tasteOfBlood", "ultimateHunter"], "rate": 26 }] } ],
+      "shards": [
+        [{ "id": "shardForce", "rate": 83 }, { "id": "shardHaste", "rate": 16, "about": true }],
+        [{ "id": "shardForce", "rate": 97 }],
+        [{ "id": "shardGrowth", "rate": 75 }, { "id": "shardHealth", "rate": 24, "about": true }] ] } ],
+  "pages": [
+    { "runes": ["deathfire", null, "absoluteFocus", "scorch", "bonePlating", "unflinching", "shardForce", "shardForce", "shardGrowth"], "rate": 32.8 } ] }
 }
 }

@@ -33,7 +33,7 @@ const called = ({ bot }) => typeof bot === 'number' ? 'trained' : bot, duel = w 
 // Which runes, items, places and buttons they see, by their numbers
 const seen = b => [b.ids, b.live.map(o => o.id), b.sites, b.list.slice(0, b.size).map(e => [e.n, e.row, e.place, e.can]), b.places.map(a => a && [a.f.key, a.ids, a.live.map(o => o.id), a.S.rows])].join(' ');
 // Do sight.js and observe() come to the same numbers? A few seconds of fights between everybody, played by chance. check.js looks at far more
-function differs(w, eyes, fights = 18, looks = 20, count = {}) {
+function differs(w, eyes, fights = eyes.who.length, looks = 20, count = {}) {
   const { FIGHTS, make = duel(w), step } = w, { who } = eyes, any = l => l[Math.floor(Math.random() * l.length)], gear = () => ({ runes: Object.keys(w.RUNES).filter(() => Math.random() < .1), items: Array.from({ length: 4 }, () => any(Object.keys(w.ITEMS))) });
   const A = new Float32Array(4096 * eyes.team), B = new Float32Array(A.length), a = new Uint32Array(A.buffer), b = new Uint32Array(B.buffer), before = w.dice(5);
   try {
@@ -135,7 +135,7 @@ function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
   let size = 0;
   const parts = {};
   for (const [name, ins, outs, bias] of w.partsOf(eyes)) { parts[name] = { ins, outs, w: size, b: size + ins * outs }; size += (ins + !!bias) * outs; }
-  const all = many * places, need = { zero: 2 * WIDE, rows: 512, vals: 512, key: KEY, sums: all * KEY, helds: all * HELD, sides: all * SIDE, wish: all * 2 * KEY, sum: many * KEY, held: many * HELD, land: many * LAND, side: many * 3 * SIDE, wide: many * WIDE, deep: many * DEEP,
+  const all = many * places, need = { zero: 2 * WIDE, rows: 2 * DEEP, vals: 2 * DEEP, key: KEY, sums: all * KEY, helds: all * HELD, sides: all * SIDE, wish: all * 2 * KEY, sum: many * KEY, held: many * HELD, land: many * LAND, side: many * 3 * SIDE, wide: many * WIDE, deep: many * DEEP,
     heads: many * HEADS, small: many * SMALL, says: many * SAYS, keys: many * L.list * KEY, y: many * L.choices, aim: AIMS + 3, set: SETUP, turn: 2 * WIDE, weights: versions * size }, at = {};
   let end = 0;
   for (const k in need) { at[k] = end; end += Math.ceil(need[k] / 4) * 4; }
@@ -222,7 +222,7 @@ function play(w, eyes, { side = 64, versions = 1, dt = 1 / 60 } = {}) {
   }
 
   // How likely each of the first n scores is, compared to the others. Those that aren't allowed: not at all. Returns what they come to together
-  const chance = new Float64Array(128);
+  const chance = new Float64Array(Math.max(L.choices, AIMS));
   function odds(from, n, ok, heat) {
     let max = -Infinity, all = 0;
     for (let i = 0; i < n; i++) if (ok(i) && F[from + i] > max) max = F[from + i];

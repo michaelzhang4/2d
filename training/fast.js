@@ -89,8 +89,8 @@ const FASTER = [
    "  const count = () => { for (const s of me.worn) if (s.stats) s.stats(plus, me, s.it);"],
   ["  if ([...me.gear, ...lent].some(it => it.derived)) { add(me.gear, 'derived');",
    "  if (me.derives || lent.some(e => e.derived)) { for (const s of me.worn) if (s.derived) s.derived(plus, me, s.it);"],
-  ["  if (old.plus && old.form === me.c.form) me.c.skills = me.c.skills.map((s, i) => Object.assign(old.skills[i], s));",
-   "  if (old.plus && old.form === me.c.form) for (let i = 0, { skills, $ } = me.c; i < 4; i++) { skills[i] = pour(me.key + i, old.skills[i], skills[i]); $[i] = traits(me.key + i, skills[i]); }"],
+  ["  if (old.plus && old.form === me.c.form) me.c.skills = me.c.skills.map((s, i) => old.skills[i].name === s.name ? Object.assign(old.skills[i], s) : s);",
+   "  if (old.plus && old.form === me.c.form) for (let i = 0, { skills, $ } = me.c; i < 4; i++) if (old.skills[i].name === skills[i].name) { skills[i] = pour(me.key + i, old.skills[i], skills[i]); $[i] = traits(me.key + i, skills[i]); }"],
   ["at = k => (...n) => n[Math.max(1, have[k]) - 1];",
    "at = k => { const r = Math.max(1, have[k]); return (a, b, c, d, e, f) => r === 1 ? a : r === 2 ? b : r === 3 ? c : r === 4 ? d : r === 5 ? e : f; };"],
   ["  [...c.skills, ...(c.also || [])].forEach((s, n) => { const i = n % 4; s.rank = s.rank || rank('QWER'[i]); if (!s.fixed) s.cd *= 100 / (100 + Math.min(500, x.ah + (i < 3 ? x.bh : x.uh))); });",
@@ -124,7 +124,7 @@ const everywhere = code => code
   // Helpers that meet all kinds of objects: put where they're called, so that each place only sees its own
   .replace(/\b(tell|total)\((\w+(?:\.\w+)*), '(\w+)'/g, '$1($2, $2.hooks.$3').replace(/\bamount\((\w+(?:\.\w+)*), '(\w+)'\)/g, 'strength($1.fx.$2)')
   .replace(/(?<![\w.])dist\((\w+(?:\.\w+)*), (\w+(?:\.\w+)*)\)/g, 'hypot($1.x - $2.x, $1.y - $2.y)').replace(/(?<![\w.])angle\((\w+(?:\.\w+)*), (\w+(?:\.\w+)*)\)/g, 'Math.atan2($2.y - $1.y, $2.x - $1.x)')
-  .replace("['stun', 'air', 'pin'].some(k => fx[k] && held(fx[k].t))", '(fx.stun && held(fx.stun.t)) || (fx.air && held(fx.air.t)) || (fx.pin && held(fx.pin.t))')
+  .replace("['stun', 'air', 'pin', 'fear', 'charm', 'taunt'].some(k => fx[k] && held(fx[k].t))", ['stun', 'air', 'pin', 'fear', 'charm', 'taunt'].map(k => `(fx.${k} && held(fx.${k}.t))`).join(' || '))
   .replace(/Math\.hypot\(/g, (m, at, all) => { let depth = 0, commas = 0; for (let i = at + m.length; i < all.length; i++) { const c = all[i]; if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) { if (!depth) break; depth--; } else if (c === ',' && !depth) commas++; } return commas === 1 ? 'hypot(' : m; });
 // After ALIKE, when all fields of a fighter are known: him with some things as they were, or somewhere else, and everything else as it is
 const GHOSTS = `{

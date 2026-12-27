@@ -3,6 +3,7 @@
 #   learn.py --run runs/next --grow runs/main/state.pt --page ../index.html [--team 2]                a new run that knows what the other one knew, and learns what's new in the page
 # To stop it: make a file called "stop" in the run's folder, or press Ctrl+C. Either way it saves first.
 # A fight in which the game itself fails is written to errors.jsonl and left out. A worker that dies or hangs is started again.
+#   --test 1.1e6                 a test whenever everybody has learned from so many more decisions on average. With more champions it takes longer, so it comes less often
 #   --hurry                      at normal priority, for a short try while other programs are running. Otherwise it gives way to everything
 #   --room 2000                  MB of memory that other programs should always have. When less is free it saves, waits and gives nearly all of its own back, and goes on by itself later
 #   --champs a.js b.js          champions that aren't in the page yet
@@ -19,7 +20,7 @@ try:                                                        # let the processor 
     cu = ctypes.WinDLL('nvcuda.dll') if os.name == 'nt' else ctypes.CDLL('libcuda.so.1'); cu.cuInit(0); cu.cuDevicePrimaryCtxSetFlags_v2(0, 4)
 except (OSError, AttributeError): pass
 import numpy as np, torch
-from net import Size, Bot, Judge, after, places, grow
+from net import Size, Bot, Judge, after, places, grow, alike, narrower, carry
 from decide import Decider
 from study import Study
 
@@ -27,7 +28,7 @@ a = argparse.ArgumentParser()
 a.add_argument('--run', required=True); a.add_argument('--page'); a.add_argument('--champs', nargs='*', default=[]); a.add_argument('--eyes'); a.add_argument('--about'); a.add_argument('--grow'); a.add_argument('--team', type=int)
 a.add_argument('--workers', type=int, default=4); a.add_argument('--side', type=int); a.add_argument('--groups', type=int, default=3); a.add_argument('--versions', type=int, default=4); a.add_argument('--T', type=int, default=64)
 a.add_argument('--until', type=float, default=1.8e9); a.add_argument('--minutes', type=float, default=1e9); a.add_argument('--copy', type=float, default=20e6); a.add_argument('--each', type=int, default=1024); a.add_argument('--batches', type=int, default=4)
-a.add_argument('--test', type=float, default=50e6); a.add_argument('--fights', type=int, default=300); a.add_argument('--save', type=float, default=10); a.add_argument('--tell', type=float, default=60); a.add_argument('--device', default='cuda'); a.add_argument('--room', type=int, default=1500)
+a.add_argument('--test', type=float, default=1.1e6); a.add_argument('--fights', type=int, default=300); a.add_argument('--save', type=float, default=10); a.add_argument('--tell', type=float, default=60); a.add_argument('--device', default='cuda'); a.add_argument('--room', type=int, default=1500)
 a.add_argument('--special', nargs=3); a.add_argument('--from', dest='start'); a.add_argument('--check', action='store_true'); a.add_argument('--toy', action='store_true'); a.add_argument('--duos', action='store_true'); a.add_argument('--hurry', action='store_true')
 a = a.parse_args()
 D = a.device
@@ -82,7 +83,7 @@ if growing or not state:                                   # what do they look a
     if a.eyes: shutil.copy(a.eyes, at('eyes.json'))
     else: say(node('eyes.js', page, at('eyes.json'), '2', team, write('was.json', eyes) if state else '-', *champs).splitlines()[0])
     if a.about: shutil.copy(a.about, at('about.json'))
-    else: say(node('describe.js', page, at('eyes.json'), at('about.json'), write('was.json', about) if state else '-', *champs).splitlines()[0])
+    else: say(node('describe.js', page, at('eyes.json'), at('about.json'), write('was.json', about) if state else '-', state['page'] if state and state['page'] != page and os.path.exists(state['page']) else '-', *champs).splitlines()[0])
     now_eyes, now_about = load(at('eyes.json')), load(at('about.json'))
 else:                                                      # has the page changed since?
     now_eyes, now_about = eyes, about; signs = json.loads(node('describe.js', 'signs', page, *champs)); changed = other(about['signs'], signs)
@@ -91,7 +92,7 @@ else:                                                      # has the page change
     if gone or more: say(f"the page has changed. New: {', '.join(more) or '-'}. Gone: {', '.join(gone) or '-'}. This run goes on with what it knows. To learn what's new, start another one with --grow {at('state.pt')}")
     if changed:
         say(f"changed in the page, so it's described again: {', '.join(changed)}")
-        node('describe.js', page, write('eyes.json', eyes), at('about.json'), write('was.json', about), *champs); now_about = load(at('about.json'))
+        node('describe.js', page, write('eyes.json', eyes), at('about.json'), write('was.json', about), '-', *champs); now_about = load(at('about.json'))
         for k in 'gear', 'button': was, new = about[k], now_about[k]; new.update(rows=was['rows'] | {name: row[:len(was['names'])] for name, row in new['rows'].items()}, names=was['names'])      # with the same numbers as before, or it wouldn't fit the network
 if os.path.exists(at('was.json')): os.remove(at('was.json'))
 
@@ -107,39 +108,49 @@ if state:
     for k in 'gear', 'button': now_about[k]['scale'] = dict(about[k]['scale'])
 z = size(now_eyes); bot, judge = Bot(z, told(z, now_about)).to(D), Judge(z, told(z, now_about)).to(D); per, IDS = 2 * z.team, z.ids
 opt = torch.optim.Adam([{'params': bot.parameters()}, {'params': judge.parameters()}], lr=3e-4, eps=1e-5, fused=D == 'cuda')
+YOUNG, COPY, LOYAL = 10e6, 1.1e6, 100e6                    # a champion is young until it has learned from so many decisions of its own. Before that it copies its scripted bot, so many decisions. After growing it takes that many of everybody's until the version from before doesn't count any more
 REWARD, SETTLE = 2, 4e6                                     # REWARD: goes up by one whenever the reward in worker.js changes. Then for SETTLE decisions only the judge learns, because what it knows is about the old one. 1 was half the damage and health, and 1 for winning
-n = {'seen': 0, 'learned': 0, 'copied': 0, 'updates': 0, 'tested': 0, 'version': 0, 'broken': 0, 'grown': 0, 'settle': 0}; pool, best, level, fresh, elder = {}, {'score': -1}, {}, None, None      # pool: how often we've beaten each older version lately. level: how well each champion did in the last test, and in his best
+n = {'seen': 0, 'learned': 0, 'copied': 0, 'updates': 0, 'tested': 0, 'version': 0, 'broken': 0, 'grown': 0, 'settle': 0}; pool, knew, own, best, level, fresh, elder = {}, {}, {}, {'score': -1}, {}, None, None      # pool: how often we've beaten each older version lately. knew: how many champions it knows, if that isn't all of them. own: how many decisions of its own each champion has learned from. level: how well it did in the last test, and in its best
 if growing:
+    for l in state['names'].values():                      # before 27 December 2026 the same effect had the same name on him and on me, and since Sylas takes the others' R there are some that can be on both
+        if not any(k.endswith(' on me') for own in l['eye.his'][1] for k in own): l['eye.his'][1] = [own[:eyes['traits']] + [k if k == '-' else k + ' on me' for k in own[eyes['traits']:]] for own in l['eye.his'][1]]
     for net, key in (bot, 'bot'), (judge, 'judge'):
-        ways = places(z, now_about, key == 'bot'), state['names'][key]; moved = grow({k: t.cpu() for k, t in net.state_dict().items()}, state[key], *ways); net.load_state_dict(moved)
-        # the optimizer remembers how each weight has been moving. That moves along
-        names = [k for k, _ in net.named_parameters()]; offset = 0 if key == 'bot' else len(list(bot.parameters())); old_names = state['order'][key]; old_offset = 0 if key == 'bot' else len(state['order']['bot']); memory = state['opt']['state']
+        ways = places(z, now_about, key == 'bot'), state['names'][key]; net.load_state_dict(grow({k: t.cpu() for k, t in net.state_dict().items()}, state[key], *ways)); alike(net, z, eyes['buttons'])
+        # the optimizer remembers how each weight has been moving. That moves along. For new units in a hidden layer it's what is usual there, or they would be three times as fast as the rest
+        memory, first_ = state['opt']['state'], 0 if key == 'bot' else len(state['order']['bot'])
         for what in 'exp_avg', 'exp_avg_sq':
-            o = {k: memory[old_offset + i][what] for i, k in enumerate(old_names) if old_offset + i in memory}
-            if o: o = grow({k: torch.zeros_like(p, device='cpu') for k, p in net.named_parameters()}, o, *ways)
-            for i, k in enumerate(names):
-                if k in o: opt.state.setdefault(list(net.parameters())[i], {'step': torch.tensor(float(n['updates'] or 1000), device=D)})[what] = o[k].to(D)
-    fresh = {k: [x for x in now_eyes[k] if x not in eyes[k]] for k in ('who', 'gear', 'buttons')} | {'more': z.team > eyes['team'], 'changed': other(about['signs'], now_about['signs'])}; n.update(state['n'], grown=state['n']['learned'], copied=0, version=0, broken=0, tested=0)
-    torch.save(bot.state_dict(), at('elder.pt')); a.copy = min(a.copy, 1.1e6 * len(fresh['who']))      # only a new champion begins as a copy of the scripted bot
+            o = {k: memory[first_ + i][what] for i, k in enumerate(state['order'][key]) if first_ + i in memory}
+            o = grow({k: torch.full_like(p, o[k].mean().item() if what == 'exp_avg_sq' else 0., device='cpu') for k, p in net.named_parameters() if k in o}, o, *ways, quiet=False)
+            for k, p in net.named_parameters():
+                if k in o: opt.state.setdefault(p, {'step': torch.tensor(float(state['n']['updates']), device=D)})[what] = o[k].to(D)
+    # the older versions come along, too. They only play champions that they know
+    was, there = narrower(size(eyes).parts, *(len(state['bot'][f'eye.{k}.bias']) for k in ('wide', 'deep'))), os.path.join(os.path.dirname(os.path.abspath(source)), 'versions')
+    for k in state['pool']:
+        try: carry(np.fromfile(os.path.join(there, k), '<f2'), was, z.parts).tofile(at('versions', k)); pool[k] = state['pool'][k]; knew[k] = state.get('knew', {}).get(k, len(eyes['who']))
+        except (OSError, ValueError) as e: say(f'version {k} stays behind: {e}')
+    own = state.get('own') or dict.fromkeys(eyes['who'], state['n']['learned'] / len(eyes['who'])); level = {k: v | {'best': v['now']} for k, v in state['level'].items() if k in z.who}
+    fresh = {k: [x for x in now_eyes[k] if x not in eyes[k]] for k in ('who', 'gear', 'buttons')} | {'more': z.team > eyes['team'], 'changed': [k for k in other(about['signs'], now_about['signs']) if k not in now_about.get('same', [])]}; n.update(state['n'], grown=state['n']['learned'], copied=0, broken=0, tested=0)
+    torch.save(bot.state_dict(), at('elder.pt')); a.copy = min(a.copy, COPY * len(fresh['who']))      # only a new champion begins as a copy of the scripted bot
     say(f"grown. New: {', '.join(fresh['who'] + fresh['gear'] + ['a place in the arena: ' + x for x in z.lands if x not in eyes.get('lands', [])]) or 'nothing'}{f', {z.team} on each side' if fresh['more'] else ''}. Gone: {', '.join([x for x in eyes['who'] + eyes['gear'] if x not in z.who + z.gear]) or 'nothing'}. Changed: {', '.join(fresh['changed']) or 'nothing'}")
 elif state:
     bot.load_state_dict(state['bot']); judge.load_state_dict(state['judge']); opt.load_state_dict(state['opt']); n.update(state['n'])
     if first: n['version'] = n['broken'] = 0               # a copy starts with the skill of the one it comes from, but plays against that one only
-    else: pool, best, level, fresh = {k: v for k, v in state['pool'].items() if os.path.exists(at('versions', k)) and os.path.getsize(at('versions', k)) == bot.floats().nbytes // 2}, state['best'], state['level'], state['fresh']; a.copy = state['copy']
+    else: pool, best, level, fresh = {k: v for k, v in state['pool'].items() if os.path.exists(at('versions', k)) and os.path.getsize(at('versions', k)) == bot.floats().nbytes // 2}, state['best'], state['level'], state['fresh']; knew = state.get('knew', {}); a.copy = state['copy']
+    own = state.get('own') or dict.fromkeys(z.who, n['learned'] / z.CH)
     if fresh and not first: fresh['changed'] += changed
 if state and state['n'].get('reward', 1) != REWARD: n['settle'] = SETTLE; say(f'the reward has changed, so the judge learns alone for {SETTLE / 1e6:.0f} million decisions')
 n['reward'] = REWARD; eyes, about = now_eyes, now_about
 if a.check or a.toy or a.special: a.copy = 0                # these don't start with copying the scripted bots
 if a.special: a.until = state.get('until') or n['learned'] + (10e6 if a.until == 1.8e9 else a.until)
-if fresh:                                                  # after growing: the version from before, which this one shouldn't stray from in fights without anything new or changed
+if fresh:                                                  # after growing: the version from before, which this one shouldn't stray from in fights without anything new or changed, or anybody who had come shortly before and was still young
     elder = Bot(z, told(z, about)).to(D); elder.load_state_dict(torch.load(at('elder.pt'), map_location='cpu', weights_only=True)); elder.requires_grad_(False)
-    news = {k: torch.tensor([i for i, x in enumerate(getattr(z, k)) if x in fresh[k] + fresh['changed']], device=D, dtype=torch.long) for k in ('who', 'gear')}; pupils = torch.tensor([z.who.index(x) for x in fresh['who']], device=D, dtype=torch.long)
+    news = {k: torch.tensor([i for i, x in enumerate(getattr(z, k)) if x in fresh[k] + fresh['changed'] or k == 'who' and own.get(x, 0) < YOUNG], device=D, dtype=torch.long) for k in ('who', 'gear')}; pupils = torch.tensor([z.who.index(x) for x in fresh['who']], device=D, dtype=torch.long)
 say(f"{'has grown' if growing else 'goes on' if state else 'starts'}: {z.CH} champions, {z.G} runes and items, {z.B} buttons, {sum(p.numel() for p in bot.parameters()) / 1e3:.0f}k weights, judge {sum(p.numel() for p in judge.parameters()) / 1e3:.0f}k, {z.row} numbers a decision, {n['learned'] / 1e6:.1f} million learned so far")
 
 def save():
     with open(at('state.new'), 'wb') as whole:
         torch.save({'eyes': eyes, 'about': about, 'page': page, 'champs': champs, 'bot': bot.state_dict(), 'judge': judge.state_dict(), 'opt': desk.memory(), 'order': {'bot': [k for k, _ in bot.named_parameters()], 'judge': [k for k, _ in judge.named_parameters()]}, 'names': {'bot': places(z, about, True), 'judge': places(z, about, False)},
-            'n': n, 'pool': pool, 'best': best, 'level': level, 'copy': a.copy, 'fresh': fresh, 'until': a.until if a.special else None}, whole)
+            'n': n, 'pool': pool, 'knew': knew, 'own': own, 'best': best, 'level': level, 'copy': a.copy, 'fresh': fresh, 'until': a.until if a.special else None}, whole)
         whole.flush(); os.fsync(whole.fileno())            # on the disk before it counts, or a power cut may leave a file full of zeros
     if os.path.exists(at('state.pt')): patient(os.replace, at('state.pt'), at('state.old.pt'))      # should the computer go off in the middle of this, one of them is whole
     patient(os.replace, at('state.new'), at('state.pt')); bot.floats().tofile(at('last.f32')); write('eyes.json', eyes)
@@ -150,24 +161,26 @@ def keep():                                                # an older version to
     n['version'] += 1; name = str(n['version']); bot.floats().astype('<f2').tofile(at('versions', name)); pool[name] = .5
     ages = sorted(pool, key=int, reverse=True)
     for i in range(8, len(ages) - 1):
-        if len(ages) > 32 and int(ages[i]) % 2 ** min(6, (i - 4) // 4): pool.pop(ages[i]); break
+        if len(ages) > 32 and int(ages[i]) % 2 ** min(6, (i - 4) // 4): pool.pop(ages[i]); knew.pop(ages[i], None); break
 
 # ---- what the fights should be like ----
 CH, V = z.CH, (a.versions - 1) * a.workers; slots = ['now'] + ['-'] * V      # which older versions are playing at the moment. All workers share them
 if a.check: a.groups = 1
 a.side = a.side or min(192, max(48, 512 // a.workers)) // z.team // a.groups * a.groups; MANY = per * a.side // a.groups; row = after(z); LIFE = 1024 * per * a.side * a.workers // max(V, 1); turned = n['seen'] // LIFE      # MANY: fighters in a group. LIFE: every so many decisions one of the older versions is replaced, so each one stays for about 1,000 decisions of a fight
 if a.side % a.groups: raise SystemExit('--side has to be a multiple of --groups')
-def plan():                                                # what the fights should be like from here on: [the newest version, an older one, a scripted bot, both scripted]
-    if a.special: return {'mix': [0, 1, 0, 0], 'who': [1] * CH, 'only': {'who': a.special[0], 'key': a.special[1], 'lv': int(a.special[2])}}
-    news = {k: fresh[k] for k in ('who', 'gear')} if fresh else None
-    if n['copied'] < a.copy: return {'mix': [0, 0, 0, 1], 'who': [k in news['who'] or .1 for k in z.who] if news else [1] * CH, 'only': None, 'fresh': news}
-    share = [.75 / CH] * CH                                # three quarters evenly, the rest for the third of them who does worst. Who's got worse gets twice as much
+def times():                                               # a young champion among older ones has twice as many fights and twice as many places in what's learned from. While it copies, it has nearly all of them
+    young = [own.get(k, 0) < YOUNG for k in z.who]; copying = fresh and n['copied'] < a.copy; return [4 if copying and k in fresh['who'] else 2 if y and not (copying or all(young)) else 1 for k, y in zip(z.who, young)]
+def plan():                                                # what the fights should be like from here on: [the newest version, an older one, a scripted bot, both scripted], how likely each champion is to be in one, and to be the other one
+    if a.special: return {'mix': [0, 1, 0, 0], 'who': [1] * CH, 'foes': [1] * CH, 'only': {'who': a.special[0], 'key': a.special[1], 'lv': int(a.special[2])}}
+    many, gear = times(), fresh['gear'] if fresh else []
+    if n['copied'] < a.copy: return {'mix': [0, 0, 0, 1], 'who': [k in fresh['who'] or .1 for k in z.who] if fresh else many, 'foes': [1] * CH, 'only': None, 'gear': gear}
+    share = [.75 * m / sum(many) for m in many]            # three quarters by that, the rest for the third of them who does worst. Who's got worse gets twice as much
     if level:
-        weak = sorted(range(CH), key=lambda i: level[z.who[i]]['now'])[:max(1, CH // 3)]
+        now, top = ([level.get(k, {what: 0})[what] for k in z.who] for what in ('now', 'best')); weak = sorted(range(CH), key=lambda i: now[i])[:max(1, CH // 3)]
         for i in weak: share[i] += .25 / len(weak)
-        for i in range(CH): share[i] *= 2 if level[z.who[i]]['now'] < level[z.who[i]]['best'] - .05 else 1
-    else: share = [1] * CH
-    return {'mix': [.6, .25, .15, 0] if pool else [.85, 0, .15, 0], 'who': share, 'only': None, 'fresh': news}
+        share = [s * (1 + (now[i] < top[i] - .05)) for i, s in enumerate(share)]
+    return {'mix': [.6, .25, .15, 0] if pool else [.85, 0, .15, 0], 'who': share, 'foes': many, 'only': None, 'gear': gear}
+def playing(): return {'names': slots, 'knows': [knew.get(k, CH) for k in slots]}
 def older():                                               # mostly the ones we lose to
     names = list(pool); return random.choices(names, [(1.05 - pool[k]) ** 2 for k in names])[0]
 
@@ -199,7 +212,7 @@ class Worker(threading.Thread):                            # the thread reads wh
         (inside, into), (out, outside) = pipe(1 << 16), pipe(a.groups * (HEAD.size + 4 * MANY * row.width)); s.into, s.out = open(into, 'wb', 0), open(out, 'rb', 0)
         try: s.p = subprocess.Popen(['node', os.path.join(HERE, 'worker.js')], stdin=inside, stdout=outside, creationflags=0x4000 if os.name == 'nt' and not a.hurry else 0)
         finally: os.close(inside); os.close(outside)
-        s.send(NOBODY, {'file': os.path.abspath(page), 'champs': [os.path.abspath(c) for c in champs], 'slow': slow, 'eyes': eyes, 'side': a.side, 'groups': a.groups, 'versions': V + 1, 'seed': random.randrange(1 << 30), 'duos': a.duos, 'hurry': a.hurry, 'check': a.check, 'plan': plan(), 'names': slots}, bot.floats().tobytes() if a.check else b''); s.start()
+        s.send(NOBODY, {'file': os.path.abspath(page), 'champs': [os.path.abspath(c) for c in champs], 'slow': slow, 'eyes': eyes, 'side': a.side, 'groups': a.groups, 'versions': V + 1, 'seed': random.randrange(1 << 30), 'duos': a.duos, 'hurry': a.hurry, 'check': a.check, 'plan': plan(), **playing()}, bot.floats().tobytes() if a.check else b''); s.start()
     def send(s, group, letter=None, data=b''):
         j = json.dumps(letter).encode() if letter else b''; m = memoryview(struct.pack('<III', group, len(j), len(data)) + j + data)
         while m: m = m[s.into.write(m):]
@@ -306,7 +319,7 @@ def renew():                                               # after learning: eve
     if pool:
         for v in sorted({v for v in range(1, V + 1) if slots[v] not in pool} | {1 + i % V for i in range(turned, due)}): slots[v] = older(); decider.load(v, torch.from_numpy(np.fromfile(at('versions', slots[v]), '<f2').astype('<f4')).to(D))
     turned = due
-    for w in crew: w.tell({'plan': plan(), 'names': slots})
+    for w in crew: w.tell({'plan': plan(), **playing()})
 def broken(errors):
     n['broken'] += len(errors)
     with open(at('errors.jsonl'), 'a', encoding='utf8') as f: f.writelines(json.dumps(e) + '\n' for e in errors)
@@ -323,9 +336,11 @@ def count(results):                                        # how often does the 
             for k in theirs & pool.keys(): pool[k] += .05 * ((f['won'] == side) + .5 * (f['won'] < 0) - pool[k])
 
 def study(blocks):                                         # one lesson
-    copying = n['copied'] < a.copy; settling = not copying and n['settle'] > 0; p = max(1, (n['learned'] - n['grown']) / 50e6); lr = 9e-4 * max(1 / 3, p ** -.307); warmth = max(.006, .03 * p ** -.449)      # both fall with the logarithm, to a third and a fifth by 1.8 billion
-    out, use, me, seen, steps = desk.learn(decider.kept, blocks, a.T, copying, lr, warmth, .5 * max(.1, 1 - (n['learned'] - n['grown']) / 100e6), a.toy, checked if a.check else None, settling)      # after growing, it may stray from what was good before more and more
-    n['settle' if settling else 'learned'] += -len(use) if settling else len(use); n['seen'] += seen; n['updates'] += steps; n['copied'] += (int(np.isin(me, pupils.cpu()).sum()) if fresh else len(use)) if copying else 0
+    copying = n['copied'] < a.copy; settling = not copying and n['settle'] > 0; p = np.maximum(1, [own.get(k, 0) / 2.8e6 for k in z.who]); lr = 9e-4 * float(np.maximum(1 / 3, p ** -.307).mean()); warmth = np.maximum(.006, .03 * p ** -.449)      # both fall with the logarithm of what each champion has learned, to a third and a fifth by 100 million. How fast it learns is one number for all, how much it tries out has one for each
+    out, use, me, seen, steps = desk.learn(decider.kept, blocks, a.T, copying, lr, warmth, .5 * max(0, 1 - (n['learned'] - n['grown']) / LOYAL), times(), a.toy, checked if a.check else None, settling)      # after growing, it may stray from what was good before more and more
+    n['settle' if settling else 'learned'] += -len(use) if settling else len(use); n['seen'] += seen; n['updates'] += steps; many = np.bincount(me, minlength=CH).tolist()
+    if copying: n['copied'] += sum(m for k, m in zip(z.who, many) if not fresh or k in fresh['who'])
+    elif not settling: own.update({k: own.get(k, 0) + m for k, m in zip(z.who, many)})
     return out | {'lr': lr, 'copying': copying} | ({'settling': n['settle'] / 1e6} if settling else {})
 def checked(new, page_, own_, many):
     for what, was in ('the network in play.js', page_), ('the one that decided', own_): far = np.abs(new - was); say(f'{many} decisions, {len(new)} of them compared to {what}: the logarithms of their chances differ by {far.max():.1e} at most, {far.mean():.1e} on average, from {was.min():.1f} to {was.max():.1f}')
@@ -378,13 +393,14 @@ try:
         try: t = time.time(); last = study(blocks); busy += time.time() - t
         except torch.OutOfMemoryError: torch.cuda.empty_cache(); say('the card is full, the learning goes on in a minute'); time.sleep(60); continue
         finally: spare.extend(blocks); inbox.put(None)
+        if elder and n['learned'] - n['grown'] > LOYAL: elder = fresh = None; desk.grown(); say('the version from before growing no longer counts')
         if n['copied'] >= a.copy and n['learned'] - kept > 5e6 and not a.special: keep(); kept = n['learned']
         renew()
         if time.time() - told_ > a.tell:
             passed = time.time() - told_; speed, share, rate = (n['seen'] - seen0) / passed, busy / passed, (n['learned'] - learned0) / max(busy, 1e-3); r = {k: f'{v[0] / max(1, v[2]):.0%} of {v[2]}' for k, v in kinds.items()}
             jobs = [work.popleft() for _ in range(len(work))]; spent, own_, did = sum(s for s, _ in jobs), time.process_time() - mine, max(1, len(jobs) * MANY)
             say(f"{n['learned'] / 1e6:.2f} million learned, {speed / 1e3:.1f}k decisions a second, {(spent + own_) / did * 1e6:.0f} us of processor time each, {own_ / did * 1e6:.0f} of them in here, a worker gets {spent / max(1e-3, sum(t for _, t in jobs)):.0%} of a thread. Learning takes {share:.0%} of the time, {rate / 1e3:.0f}k decisions a second |", ' '.join(f'{k} {v:.4g}' if isinstance(v, float) else f'{k} {v}' for k, v in last.items()), '| won', r, f"| undecided {sum(f['won'] < 0 for f in fights) / max(1, len(fights)):.1%}, {sum(f['t'] for f in fights) / max(1, len(fights)):.0f} s a fight" + (f", {n['broken']} fights broke off, see errors.jsonl" if n['broken'] else '')); count_anew()
-        if n['copied'] >= a.copy and (not n['tested'] or n['learned'] - n['tested'] > a.test) and not (a.special or a.duos or a.toy): test()      # the first one as soon as the copying is over
+        if n['copied'] >= a.copy and (not n['tested'] or n['learned'] - n['tested'] > a.test * CH) and not (a.special or a.duos or a.toy): test()      # the first one as soon as the copying is over
         if time.time() - saved > a.save * 60: save(); saved = time.time()
 except KeyboardInterrupt: say('stopped by hand')
 finally:

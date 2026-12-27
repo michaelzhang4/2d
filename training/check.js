@@ -4,11 +4,12 @@
 //                                                       any number that isn't one, does the order of runes, items, places and fighters matter, does anybody break out of a stun before they can have
 //                                                       noticed it. Then all of that again with made-up fights of four
 //   node check.js copies page.html [champion files]     only the first of these. learn.py asks for it when the game has changed
-//   node check.js grown page.html old-run new-run       does the network that has grown decide exactly as before in fights without anything new? Folders of learn.py
+//   node check.js grown page.html new-run old-page.html old-run old-scripts      does the network that has grown still play exactly as before, against everybody it knew? Folders of learn.py, and the scripts from then
 // Also:  learn.py --check  compares the workers with the trainer
 const fs = require('fs'), path = require('path'), world = require('./world.js'), play = require('./play.js'), W = require('./weights.js'), inputs = require('./inputs.js'), args = process.argv.slice(2), read = f => JSON.parse(fs.readFileSync(f, 'utf8'));
 const WANT = 'scores, aims, makeNet, decide, helpless, CHAMPS, get NET() { return NET; }, set NET(v) { NET = v; }, set EYES(v) { EYES = v; }', any = l => l[Math.floor(Math.random() * l.length)];
-const wrong = [], say = (ok, text) => { console.log(`${ok ? 'fine ' : 'WRONG'}  ${text}`); if (!ok) wrong.push(text); }, bare = b => { for (const o of [b, ...b.others]) o.turns = null; };
+// The game has no fights of four yet, and the kits don't have to know about them: what's wrong there only gets said
+const wrong = [], say = (ok, text) => { const later = text.startsWith('four fighters'); console.log(`${ok ? 'fine ' : later ? 'later' : 'WRONG'}  ${text}`); if (!ok && !later) wrong.push(text); }, bare = b => { for (const o of [b, ...b.others]) o.turns = null; };
 // All scores of the page's network for this fighter, after observe(): ways to walk, buttons, aims
 function answers(w, me) {
   const b = me.brain; bare(b);
@@ -20,7 +21,7 @@ const apart = (p, q) => p.length === q.length ? p.reduce((m, v, i) => Math.max(m
 const looks = (w, g, me) => { const { NET } = w; me.brain = w.trainedBrain(); w.seed(9); for (let i = 0; i < 4; i++) w.observe(g, me, NET.F, NET.at.x); };       // four times, since it sees things late
 
 // Scripted bots and random presses, all champions, levels and set-ups, in the game as it is and in the copies that fast.js has changed
-function copies(page, champs = [], many = 200) {
+function copies(page, champs = []) {
   const want = 'newGame, step, tryCast, useItem, ORDER, FIGHTS, RUNES, SHARDS, ITEMS, W, H', [slow, ...quick] = [{}, { fast: true }, { faster: true }].map(o => world(page, { quiet: true, want, champs, ...o })), S = require('./setups.js')(slow);
   const fight = (w, n, [a, b, lv, brain, p, q]) => {
     w.seed(n); const g = w.newGame(a, b, brain, brain, lv, undefined, undefined, p, q); let trace = 0;
@@ -31,7 +32,7 @@ function copies(page, champs = [], many = 200) {
     }
     return [g.t, trace, ...g.fighters.map(f => f.hp)].join();
   };
-  let same = 0, odd = '';
+  const many = 12 * slow.ORDER.length; let same = 0, odd = '';
   for (let n = 0; n < many; n++) { slow.seed(n + 1); const lv = any(slow.FIGHTS), a = any(slow.ORDER), b = any(slow.ORDER), job = [a, b, lv, n % 2 ? 'hard' : null, S.meet(a, lv), S.meet(b, lv)]; const was = fight(slow, n, job); try { same += quick.every(w => fight(w, n, job) === was); } catch (e) { odd ||= `. ${String(e.stack).split('\n').slice(0, 5).join(' ')}`; } }
   say(same === many && quick.at(-1).faster, `the faster copies of the game play ${same} of ${many} fights exactly like the page${odd}`);
 }
@@ -39,8 +40,8 @@ function copies(page, champs = [], many = 200) {
 function machinery(page, eyes) {
   const w = play.open(page, eyes, { want: WANT }), S = require('./setups.js')(w), names = inputs(eyes).row, duos = eyes.team > 1, team = duos ? 'four fighters: ' : '';
   if (duos) Object.assign(w, require('./duos.js')(w));
-  const make = w.make || (({ lv, all: [p, q] }) => w.newGame(p.key, q.key, 'trained', 'trained', lv, undefined, undefined, p.gear, q.gear)), homes = eyes.lands.map(k => k.split(' ')[0]), one = (lv, bot) => { const key = any(homes.length && Math.random() < .3 ? homes : eyes.who); return { key, gear: S.meet(key, lv), bot }; };      // those with places in the arena come up more often
-  const looked = {}, off_ = w.glance ? play.differs(w, eyes, 250, 60, looked) : 'it can\'t be used';
+  const make = w.make || (({ lv, all: [p, q] }) => w.newGame(p.key, q.key, 'trained', 'trained', lv, undefined, undefined, p.gear, q.gear)), homes = eyes.lands.map(k => k.split(' ')[0]), one = (lv, bot, key = any(homes.length && Math.random() < .3 ? homes : eyes.who)) => ({ key, gear: S.meet(key, lv), bot });      // those with places in the arena come up more often
+  const looked = {}, off_ = w.glance ? play.differs(w, eyes, 12 * eyes.who.length, 60, looked) : 'it can\'t be used';
   say(!off_, `${team}sight.js sees the same as observe() in ${looked.looks} looks${off_ ? `, no: ${off_}` : ''}`);
   w.seed(5);
 
@@ -49,7 +50,7 @@ function machinery(page, eyes) {
   delete global.WebAssembly; const plain = w.makeNet(eyes); global.WebAssembly = WA;
   say(net.weights[1] - net.weights[0] === hall.size && names.length === hall.ROW, `${team}${hall.size} weights and ${hall.ROW} numbers a decision, on every side`);
   weights.forEach((l, v) => hall.load(v, l));
-  let n = 0, off = 0, slow = 0, compared = 0, sites = 0, most = 0; const bad = new Set(), big = {};
+  let n = 0, off = 0, slow = 0, compared = 0, sites = 0, most = 0, turn = 0, broken = ''; const bad = new Set(), big = {};
   const chose = (j, f) => {
     const x = hall.X.subarray(j * hall.ROW, (j + 1) * hall.ROW);
     x.forEach((v, i) => { if (!Number.isFinite(v)) bad.add(names[i]); else if (Math.abs(v) > 3) big[names[i]] = Math.max(big[names[i]] || 0, Math.abs(v)); });
@@ -60,10 +61,10 @@ function machinery(page, eyes) {
     off = Math.max(off, apart(own[0], theirs)); slow = Math.max(slow, apart(own[0], own[1])); most = Math.max(most, ...own[0].map(Math.abs)); compared++; sites += !!b.sites.length; w.NET = net;
     [b, ...b.others].forEach((o, i) => { o.turns = kept[i]; });
   };
-  hall.run({ chose, ticks: 150, next: () => { const lv = any(w.FIGHTS), all = [one(lv, any([0, 1, 'hard'])), one(lv, any([0, 1]))]; if (duos && Math.random() < .7) all.push(one(lv, any([0, 1, 'hard'])), one(lv, any([0, 1]))); return { lv, all }; } });
+  hall.run({ chose, limit: 5, ticks: 20 * eyes.who.length, broken: o => { broken ||= o.error; }, next: () => { const lv = any(w.FIGHTS), all = [one(lv, any([0, 1, 'hard']), eyes.who[turn++ % eyes.who.length]), one(lv, any([0, 1]))]; if (duos && Math.random() < .7) all.push(one(lv, any([0, 1, 'hard'])), one(lv, any([0, 1]))); return { lv, all }; } });
   say(off < 1e-5, `${team}the page's network and the workers' come to the same: ${compared} decisions, ${sites} of them with places in the arena, differ by ${off.toExponential(1)} at most, with scores up to ${most.toFixed(1)}`);
   say(slow < 1e-4, `${team}without WebAssembly they differ by ${slow.toExponential(1)}`);
-  say(!bad.size, `${team}everything it sees is a number${bad.size ? `, but not ${[...bad].join(', ')}` : ''}${Object.keys(big).length ? `. Rather large: ${Object.entries(big).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(', ')}` : ''}`);
+  say(!bad.size && !broken && turn > eyes.who.length, `${team}everything it sees is a number, whoever plays${broken ? `, no: ${broken}` : ''}${bad.size ? `, but not ${[...bad].join(', ')}` : ''}${Object.keys(big).length ? `. Rather large: ${Object.entries(big).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(', ')}` : ''}`);
 
   // ---- order ----
   net.F.set(weights[0], net.weights[0]); w.NET = net;
@@ -97,23 +98,34 @@ function machinery(page, eyes) {
   say(soonest >= .2, `whoever is held breaks out after ${soonest.toFixed(2)} s at the earliest, seen ${times} times, by ${free.join(', ') || 'nobody'}`);
 }
 
-function grown(page, from, to) {
-  const [old, now] = [from, to].map(d => ({ eyes: read(path.join(d, 'eyes.json')), floats: W.load(path.join(d, 'last.f32')) })), w = play.open(page, now.eyes, { want: WANT }), S = require('./setups.js')(w);
-  const nets = [old, now].map(({ eyes, floats }) => { const know = () => { w.EYES = eyes; w.TRAINED.splice(0, w.TRAINED.length, ...eyes.who); }; know(); const net = w.makeNet(eyes); net.F.set(floats, net.weights[0]); return { net, know }; });
-  const who = old.eyes.who.filter(k => now.eyes.who.includes(k)), news = now.eyes.gear.filter(k => !old.eyes.gear.includes(k)); let off = 0, n = 0, most = 0, same = 0;
-  w.seed(4);
-  for (let i = 0; i < 120; i++) {
-    const lv = any(w.FIGHTS), a = any(who), b = any(who), ga = S.meet(a, lv), gb = S.meet(b, lv); if ([ga, gb].some(g => g && [...g.runes, ...g.items].some(id => news.includes(id)))) continue;
-    const g = w.newGame(a, b, 'hard', 'hard', lv, undefined, undefined, ga, gb), minds = g.fighters.map(() => nets.map(() => w.trainedBrain()));
-    for (let s = 0; !g.winner && g.t < 20; s++) {
-      w.step(g, 1 / 60); if (g.t < 0 || s % 6 || g.winner) continue;
-      g.fighters.forEach((f, j) => {
-        const { brain } = f, dice = w.dice(), out = nets.map(({ net, know }, m) => { know(); w.NET = net; w.dice(dice); f.brain = minds[j][m]; w.observe(g, f, net.F, net.at.x); return s % 30 ? null : answers(w, f); }); f.brain = brain;
-        if (out[0]) { n++; off = Math.max(off, apart(...out)); most = Math.max(most, ...out[0].map(Math.abs)); same += out[0].indexOf(Math.max(...out[0])) === out[1].indexOf(Math.max(...out[1])); }
-      });
+// Fights between everybody the old network knew, one after the other: the grown one plays them in the new page, the old one in the page from then, with the scripts from then. Every number has to be the same.
+// Where it isn't, the old one plays in the new page, too: if that makes it the same, it's the game that has changed there, not the network
+function grown(page, to, before, from, code) {
+  const open = (scripts, file, run) => {                   // each of them has chance of its own, in its world.js
+    const play = require(path.resolve(scripts, 'play.js')), eyes = read(path.join(run, 'eyes.json')), w = play.open(file, eyes), hall = play(w, eyes, { side: 1 }); hall.load(0, W.load(path.join(run, 'last.f32'))); return { w, eyes, hall, chance: Math.random };
+  };
+  // Whose code has changed so that it plays differently, that has been described again, and the network may decide differently about it. So that stays out
+  const [old, young] = [from, to].map(run => read(path.join(run, 'about.json'))), again = new Set(['who', 'gear'].flatMap(k => Object.keys(old.signs[k]).filter(id => (young.signs[k][id] || old.signs[k][id]) !== old.signs[k][id] && !young.same.includes(id))));
+  const was = open(code, before, from), now = open(__dirname, page, to), S = require('./setups.js')(was.w), who = was.eyes.who.filter(k => now.eyes.who.includes(k) && !again.has(k)), fine = g => !g || [...g.runes, ...g.items].every(id => !id || now.w.GEAR[id] && !again.has(id));
+  Math.random = was.chance; was.w.seed(4);
+  const jobs = who.flatMap((a, i) => who.slice(i + 1).map(b => { const lv = any(was.w.FIGHTS), one = key => { for (let i = 0; i < 99; i++) { const gear = S.meet(key, lv); if (fine(gear)) return { key, gear, bot: 0 }; } return { key, gear: undefined, bot: 0 }; }; return { lv, all: [one(a), one(b)] }; }));
+  const all = ({ w, hall, chance }, which = jobs.map((_, i) => i)) => {
+    let n = 0, now = null; const out = []; Math.random = chance;
+    hall.run({ heat: .5, next: () => { if (n === which.length) return null; w.seed(which[n]); now = []; return jobs[which[n++]]; }, chose: (j, f) => { const y = hall.at.y + j * hall.L.choices; now.push([f.pick, f.point, ...hall.F.subarray(y, y + w.WALKS + f.brain.size)]); }, over: (o, won, g) => out.push({ end: [g.t, ...g.fighters.flatMap(f => [f.hp, f.x, f.y])].join(), said: now }) });
+    return out;
+  };
+  let off = 0, most = 0;
+  const alike = (a, b) => {                                // 2: every number is the same. 1: the same scores up to the last digits, but the dice fell exactly between two choices, and from there on it's another fight. 0: it isn't
+    for (let k = 0; k < a.said.length; k++) {
+      const [pick, point, ...scores] = a.said[k], [pick_, point_, ...scores_] = b.said[k] || [], d = apart(scores, scores_); if (!(d < 1e-3)) return 0;
+      off = Math.max(off, d); most = Math.max(most, ...scores.map(Math.abs)); if (pick !== pick_ || point !== point_) return 1;
     }
-  }
-  say(off < 1e-4 && n > 500, `without anything new the network decides as before it has grown: ${n} moments, scores up to ${most.toFixed(1)} differ by ${off.toExponential(1)} at most. New: ${[...now.eyes.who.filter(k => !who.includes(k)), ...news].join(', ') || '-'}, ${now.eyes.team} on a side`);
+    return a.end === b.end ? 2 : 0;
+  };
+  const p = all(was), q = all(now), how = p.map((f, i) => alike(f, q[i])), odd = jobs.map((_, i) => i).filter(i => !how[i]), other = {}, [same, close] = [2, 1].map(v => how.filter(h => h === v).length), made = p.reduce((n, f) => n + f.said.length, 0);
+  const silent = f => { const { error } = console; console.error = () => {}; try { return f(); } finally { console.error = error; } };      // the old scripts say that they don't quite fit the new page, but that's no news here
+  const moved = odd.length ? silent(() => all(open(code, page, from), odd)).filter((f, n) => alike(f, q[odd[n]])).length : 0; for (const { key } of odd.flatMap(i => jobs[i].all)) other[key] = (other[key] || 0) + 1;
+  say(same + close + moved === jobs.length && close < 4, `${same} of ${jobs.length} fights between those it knew before are the same to the last digit${close ? `, ${close} more up to a choice that was as close as that` : ''}. ${made} decisions, with scores up to ${most.toFixed(1)} that differ by ${off.toExponential(1)} at most${odd.length ? `. Not the same: ${Object.entries(other).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ')}. In ${moved} of these ${odd.length} the old network plays like that in the new page, too, so there it's the game that has changed` : ''}. New: ${now.eyes.who.filter(k => !was.eyes.who.includes(k)).join(', ') || '-'}${again.size ? `. Changed and described again, so not in here: ${[...again].join(', ')}` : ''}`);
 }
 
 if (args[0] === 'grown') grown(...args.slice(1));

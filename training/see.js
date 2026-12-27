@@ -6,7 +6,8 @@ const world = require('./world.js'), [file, who, ...champs] = process.argv.slice
 if (!who) { console.log('node see.js page.html champion [champion files]'); process.exit(1); }
 
 // What everyone can have. These have places of their own in the network. The rest belongs to one champion
-const COMMON = ['stun', 'air', 'pin', 'root', 'hush', 'unarmed', 'immune', 'slow', 'haste', 'quick', 'numb', 'ghost', 'parry', 'evade', 'shield', 'drift', 'stuck', 'shred', 'bare', 'step'];
+const COMMON = ['stun', 'air', 'pin', 'root', 'hush', 'unarmed', 'immune', 'slow', 'haste', 'quick', 'numb', 'ghost', 'parry', 'evade', 'shield', 'drift', 'stuck', 'shred', 'bare', 'step',
+  'stealth', 'revealed', 'blind', 'fear', 'charm', 'taunt', 'ground', 'undying'];
 const PLACES = ['walls', 'fields', 'zones', 'things'];
 const want = 'newGame, step, tryCast, ORDER, POPULAR, makeFighter, form, W, H, CHAMPS';
 const more = 'const USED = []; { const done = finishCast; finishCast = (g, f, outer) => { USED.push([f, f.cast.s]); return done(g, f, outer); }; }';

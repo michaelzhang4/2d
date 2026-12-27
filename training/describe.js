@@ -1,10 +1,10 @@
 'use strict';
 // Says in numbers what every rune, item and button does, so that the network has an idea of one it has never seen. All of it comes from the page: the same moment is played twice,
 // once with the thing and once without, and what's different is written down. Nobody writes a list, nothing here knows a name.
-//   node describe.js page.html eyes.json about.json [an older about.json, or -] [champion files ...]        or from other scripts: describe(file, eyes, old, champs)
+//   node describe.js page.html eyes.json about.json [an older about.json, or -] [the page it's from, or -] [champion files ...]        or from other scripts: describe(file, eyes, old, before, champs)
 //   node describe.js signs page.html [champion files ...]        only the hashes of everything's code, to see what has changed
-//   -> { probes: [champions used for trying things out], gear, button: { names: [what each number is], rows: { name: [numbers] } }, signs: { gear, who: { name: its code, as a hash } } }
-// old: what's described already and hasn't changed since keeps its numbers, or the network would decide differently about it
+//   -> { probes: [champions used for trying things out], gear, button: { names: [what each number is], rows: { name: [numbers] } }, signs: { gear, who: { name: its code, as a hash } }, same: [whose code has changed, but not the fights] }
+// old: what's described already and hasn't changed since keeps its numbers, or the network would decide differently about it. With the page from then it's fights that count and not the code
 const fs = require('fs'), crypto = require('crypto'), world = require('./world.js'), { bots } = require('./weights.js');
 const round = v => Math.round(v * 1e4) / 1e4, mean = l => l.reduce((a, b) => a + b, 0) / (l.length || 1);
 const text = o => typeof o === 'function' ? o.toString() : o && typeof o === 'object' ? '{' + Object.keys(o).filter(k => !['desc', 'color', 'idle', 'vain'].includes(k)).map(k => k + ':' + text(o[k])).join() + '}' : JSON.stringify(o) ?? '';      // idle, vain: words about when it does nothing
@@ -13,8 +13,28 @@ const DT = 1 / 60;
 
 const signsOf = ({ GEAR, CHAMPS, BASE, SKILLS, ORDER }) => ({ gear: Object.fromEntries(Object.keys(GEAR).map(id => [id, sign(GEAR[id])])), who: Object.fromEntries(ORDER.map(k => [k, sign(CHAMPS[k], BASE[k], SKILLS[k])])) });
 
-function describe(file, eyes, old = null, champs = []) {
-  const w = world(file, { eyes, champs, quiet: true, fast: true, want: 'newGame, step, tryCast, useItem, usable, form, ready, span, bite, figures, speedOf, attackSpeed, reach, canTarget, helpless, dist, ORDER, CHAMPS, BASE, SKILLS, GEAR, HOOKS, STATS, FIGHTS, SHEET' });
+// Does it still play the same in two versions of the page? Fights of everything that's there in both, with scripted bots and with random presses, compared to the last digit
+function plays(w, v, what, S) {
+  const kind = what in w.GEAR ? 'gear' : 'who', { FIGHTS } = v, any = l => l[Math.floor(Math.random() * l.length)], both = v.ORDER.filter(k => w.ORDER.includes(k)), fit = id => v.GEAR[id].row !== undefined || v.GEAR[id].rows ? { runes: [id], items: [] } : { runes: [], items: [id] };
+  const fight = (w, [seed, a, b, lv, brain, p, q]) => {
+    w.seed(seed); const g = w.newGame(a, b, brain, brain, lv, undefined, undefined, p, q); let trace = 0;
+    for (let i = 1; !g.winner && g.t < 30; i++) {
+      if (!brain && i % 6 === 0 && g.t >= 0) for (const f of g.fighters) { const r = Math.random(); if (r < .3) w.tryCast(g, f, Math.floor(Math.random() * 4), f.foe.x, f.foe.y); else if (r < .4) w.useItem(g, f, Math.floor(Math.random() * 6), f.foe.x, f.foe.y); else f.order = r < .8 ? { type: 'attack' } : { type: 'move', x: f.x + Math.random() * 600 - 300, y: f.y + Math.random() * 600 - 300 }; }
+      w.step(g, 1 / 60);
+      for (const f of g.fighters) trace += f.hp * i + f.x + 3 * f.y + f.mp + f.cd[0] + 5 * f.cd[3];
+    }
+    return trace;
+  };
+  for (let n = 0; n < 60; n++) {
+    v.seed(n + 1); const lv = kind === 'who' ? FIGHTS[n % FIGHTS.length] : FIGHTS.at(-1), a = kind === 'who' ? what : both[n % both.length], b = any(both.filter(k => k !== a)), job = [n, a, b, lv, n % 2 ? 'hard' : null, kind === 'who' ? S.meet(a, lv) : fit(what), S.meet(b, lv)];
+    if (fight(v, job) !== fight(w, job)) return false;
+  }
+  return true;
+}
+
+const WANT = 'newGame, step, tryCast, useItem, usable, form, ready, span, bite, figures, speedOf, attackSpeed, reach, canTarget, helpless, dist, ORDER, CHAMPS, BASE, SKILLS, GEAR, HOOKS, STATS, FIGHTS, SHEET, RUNES, SHARDS, ITEMS';
+function describe(file, eyes, old = null, before = null, champs = []) {
+  const w = world(file, { eyes, champs, quiet: true, fast: true, want: WANT });
   const { HAND } = bots([]).sizes, { ORDER, GEAR, HOOKS, STATS } = w, signs = signsOf(w), low = w.FIGHTS[2], high = w.FIGHTS.at(-1);
   const fighter = (k, lv = high, gear) => w.newGame(k, k, null, null, lv, undefined, undefined, gear).fighters[0], sheet = (k, lv) => { const X = new Float32Array(w.SHEET); w.figures(fighter(k, lv).c, X); return [...X]; };
 
@@ -68,7 +88,8 @@ function describe(file, eyes, old = null, champs = []) {
     }
     return Object.fromEntries(Object.entries(out).map(([k, l]) => [k, mean(l)]));
   }
-  const known = k => !!old && (GEAR[k] ? old.signs.gear[k] === signs.gear[k] && !!old.gear.rows[k] : old.signs.who[k.split(' ')[0]] === signs.who[k.split(' ')[0]] && !!old.button.rows[k]);
+  const changed = old ? ['gear', 'who'].flatMap(kind => Object.keys(signs[kind]).filter(k => (old.signs[kind][k] || signs[kind][k]) !== signs[kind][k])) : [], v = changed.length && before ? world(before, { quiet: true, fast: true, want: WANT }) : null, S = v && require('./setups.js')(v), same = v ? changed.filter(k => plays(w, v, k, S)) : [];
+  const as = (kind, k) => old.signs[kind][k] === signs[kind][k] || same.includes(k), known = k => !!old && (GEAR[k] ? as('gear', k) && !!old.gear.rows[k] : as('who', k.split(' ')[0]) && !!old.button.rows[k]);
   // list: [name, whose it is, what it says about itself]. A list of numbers counts with its largest one, a function or an object only as being there. What only one or two have isn't in it, that would be a name
   // tag and no description. was: the older table     more(name): what else there is to say about it
   const SKIP = ['name', 'desc', 'color', 'rank', 'stats', 'derived', 'tree', 'group', 'kind', 'rows', 'idle', 'vain', 'setup', 'when', 'began', 'waiting'];
@@ -103,9 +124,10 @@ function describe(file, eyes, old = null, champs = []) {
     fight(o, Infinity, (g, i) => { const [me] = g.fighters; for (let n = 0; n < (slot === undefined ? HAND : 1); n++) if (could(g, me, n, slot)) { const k = slot === undefined ? name(me, n) : o.gear.items[slot], h = here[k] ||= { n: 0 }; if ((i * 7919 + n) % ++h.n === 0) h.at = { ...o, step: i, key: n, slot }; } });
     for (const k in here) if (wanted.has(k) && here[k].at) (moments[k] ||= []).push(here[k].at);
   }
-  for (const k of ORDER) for (let r = 0; r < 24; r++) {
-    const mine = [...wanted].filter(b => hers(b) === k); if (!mine.length || r >= MANY && mine.every(b => (moments[b] || []).length >= MANY)) break;
-    collect({ a: k, b: ORDER[(r * 5 + ORDER.indexOf(k) + 1) % ORDER.length], lv: w.FIGHTS.at(-1 - r % 2), seed: ++runs });
+  for (const k of ORDER) {
+    const mine = [...wanted].filter(b => hers(b) === k), foes = ORDER.filter(f => f !== k), few = b => (moments[b] || []).length < MANY, meet = (b, r) => collect({ a: k, b, lv: w.FIGHTS.at(-1 - r % 2), seed: ++runs });
+    for (let r = 0; mine.length && r < 24 && (r < MANY || mine.some(few)); r++) meet(foes[(r * 5 + ORDER.indexOf(k)) % foes.length], r);
+    for (const b of mine) { const from = foes.filter(f => eyes.buttons.includes(f + b.slice(k.length))); for (let r = 0; from.length && r < 2 * MANY && few(b); r++) meet(from[r % from.length], r); }      // what he only has against them, because it's an R that he has taken
   }
   for (const id of wanted) if (GEAR[id]) for (let r = 0; r < MANY; r++) collect({ a: ORDER[r * 5 % ORDER.length], b: ORDER[(r * 7 + 1) % ORDER.length], lv: high, seed: ++runs, gear: { runes: [], items: [id] } }, 0);
   const AFTER = { 'then nothing': (g, me, foe) => { hold(me); hold(foe); }, 'then attacks': (g, me, foe) => { attack(me); hold(foe); }, 'being attacked': (g, me, foe) => { hold(me); both(g, foe); } };
@@ -132,14 +154,15 @@ function describe(file, eyes, old = null, champs = []) {
   }
   const button = table(eyes.buttons.map(k => [k, hers(k), engine(k)]), old && old.button, k => known(k) ? {} : pressed(k));
   describe.fresh = [ids.filter(id => !known(id)).length, wanted.size]; describe.rare = [...wanted].filter(k => (moments[k] || []).length < 3);
-  return { probes, gear, button, signs };
+  return { probes, gear, button, signs, same };
 }
 module.exports = describe;
 
 if (require.main === module && process.argv[2] === 'signs') process.stdout.write(JSON.stringify(signsOf(world(process.argv[3], { champs: process.argv.slice(4), quiet: true, want: 'GEAR, CHAMPS, BASE, SKILLS, ORDER' }))));
 else if (require.main === module) {
-  const [file, from, out, old, ...champs] = process.argv.slice(2), t = Date.now(), eyes = JSON.parse(fs.readFileSync(from, 'utf8')), d = describe(file, eyes, old && old !== '-' ? JSON.parse(fs.readFileSync(old, 'utf8')) : null, champs);
+  const given = s => s && s !== '-' ? s : null, [file, from, out, old, before, ...champs] = process.argv.slice(2), t = Date.now(), eyes = JSON.parse(fs.readFileSync(from, 'utf8')), d = describe(file, eyes, given(old) && JSON.parse(fs.readFileSync(old, 'utf8')), given(before), champs);
   fs.writeFileSync(out, JSON.stringify(d));
   console.log(`${describe.fresh[0]} of ${Object.keys(d.gear.rows).length} runes and items described with ${d.gear.names.length} numbers, ${describe.fresh[1]} of ${eyes.buttons.length} buttons with ${d.button.names.length}, tried out by ${d.probes.join(', ')}. ${((Date.now() - t) / 1000).toFixed(0)} s`);
+  if (d.same.length) console.log('other code than before, but the same fights:', d.same.join(', '));
   if (describe.rare.length) console.log('rarely or never possible in the fights:', describe.rare.join(', '));
 }

@@ -10,8 +10,8 @@ const pick = (list, by, flat = 1) => { const w = list.map(o => by(o) ** flat); l
 module.exports = ({ RUNES, SHARDS, ITEMS, FIGHTS, ORDER, newGame }) => {
   const known = id => ITEMS[id] || RUNES[id] || SHARDS[id] ? id : null, cost = ids => ids.reduce((n, id) => n + (id && ITEMS[id] ? ITEMS[id].gold : 0), 0);
   // A champion nobody has looked up yet gets the set-ups of those who are most like them: ranged or not, and the same kind of damage
-  const has = k => runes[k] && items[k], kinds = {}, kind = k => kinds[k] ||= (({ c }) => `${!!c.ranged} ${c.suits}`)(newGame(k, k, null, null, FIGHTS.at(-1)).fighters[0]);
-  const as = who => { if (has(who)) return who; const all = ORDER.filter(has), like = all.filter(k => kind(k) === kind(who)); return any(like.length ? like : all); };
+  const there = ORDER.filter(k => runes[k] && items[k]), kinds = {}, kind = k => kinds[k] ||= (({ c }) => `${!!c.ranged} ${c.suits}`)(newGame(k, k, null, null, FIGHTS.at(-1)).fighters[0]);
+  const as = who => { if (there.includes(who)) return who; const like = there.filter(k => kind(k) === kind(who)); return any(like.length ? like : there); };
   const setsAt = (who, lv) => { const { sets } = items[who]; return sets[lv] || sets[Object.keys(sets).reduce((a, b) => Math.abs(b - lv) < Math.abs(a - lv) ? b : a)]; };      // the nearest level there is
 
   function page(who, flat = 1) {
@@ -36,7 +36,7 @@ module.exports = ({ RUNES, SHARDS, ITEMS, FIGHTS, ORDER, newGame }) => {
     const other = row && want !== tree ? want : any([...new Set(live.map(id => RUNES[id].tree))].filter(t => t !== tree)), rows = [1, 2, 3].sort((a, b) => (b === row) - (a === row) || Math.random() - .5).slice(0, 2);
     return [key, ...[1, 2, 3].map(r => minor(tree, r)), ...rows.map(r => minor(other, r)), ...[0, 1, 2].map(r => any(Object.keys(SHARDS).filter(id => SHARDS[id].rows.includes(r))))].map(id => id && must && RUNES[id] && RUNES[id].tree === want && RUNES[id].row === row ? must : id);
   }
-  const usual = {}, gold = lv => usual[lv] ||= Object.keys(items).reduce((n, k) => { const l = setsAt(k, lv), w = l.reduce((a, o) => a + o.weight, 0); return n + l.reduce((a, o) => a + cost(o.items) * o.weight, 0) / w; }, 0) / Object.keys(items).length;      // what people have spent by then
+  const usual = {}, gold = lv => usual[lv] ||= there.reduce((n, k) => { const l = setsAt(k, lv), w = l.reduce((a, o) => a + o.weight, 0); return n + l.reduce((a, o) => a + cost(o.items) * o.weight, 0) / w; }, 0) / there.length;      // what people have spent by then
   const clash = (a, b) => a === b && ITEMS[a].kind !== 'part' || !!ITEMS[a].group && ITEMS[a].group === ITEMS[b].group || ITEMS[a].kind === 'boots' && ITEMS[b].kind === 'boots';
   function anyBag(lv) {
     const out = []; let left = gold(lv);

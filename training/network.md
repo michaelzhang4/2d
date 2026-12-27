@@ -14,8 +14,8 @@ all buttons, all runes and items, all places in the arena. So something new is h
     side      one of the others: 54 facts + what only his champion has + his buttons, added up + his gear. His set-up turns every
               one of the 96 up or down                                                                                               -> 96
     wide      me: 109 facts + what only my champion has + my buttons, added up + my gear + the places + the others. My set-up turns
-              every one up or down                                                                                                   -> 256
-    deep      one more shared layer                                                                                                  -> 192
+              every one up or down                                                                                                   -> 512
+    deep      one more shared layer                                                                                                  -> 384
 
     scores    16 ways to walk and standing still: straight from "deep"
               each button at each target: how well its 48 numbers fit what "deep" is looking for (48 numbers, multiplied and added up)
@@ -27,8 +27,9 @@ all buttons, all runes and items, all places in the arena. So something new is h
 - **An action is a button together with a target.** With one enemy that's a short list, with two it's longer. Nothing in the network counts how many there are [2]. A button says whom it's for: an enemy,
   a friend, myself. None of today's needs to, a later one that heals a friend writes `whom: ['friend', 'self']` into its skill.
 - **The set-up comes in twice**: it turns the layers up and down (that's how one network plays Electrocute and Conqueror differently), and what's ready or running comes in as facts.
-- **The judge**, which says during training how good a moment is, has the same parts, only wider, with weights of its own. It looks at every fighter through the same eye and takes the largest numbers over
-  all enemies, and over all friends. So it knows the truth, takes any number of fighters, and grows along.
+- **The judge**, which says during training how good a moment is, has the same parts with weights of its own. It looks at every fighter through the same eye and takes the largest numbers over
+  all enemies, and over all friends. So it knows the truth, takes any number of fighters, and grows along. It learns from every fourth moment, but there from everybody in the fight: what's good for one is bad
+  for the other. That made it as wise as all moments did, one side each (.954 to .955 explained after 120 lessons), in three fifths of the time.
 
 ## How it learns
 
@@ -49,7 +50,8 @@ all buttons, all runes and items, all places in the arena. So something new is h
 - The first 20 million decisions are a copy of the scripted bots. After that 60% of the fights are against itself, 25% against older versions, mostly those it loses to, 15% against the scripted bots.
 - Set-ups: 35% popular ones (rare picks more often than people play them), 20% popular items with any runes, 15% popular runes with other items, 25% anything that's legal, 5% none.
   So 45% have a random keystone and 40% other items: the bots are there to try set-ups out, not only the usual ones.
-- A test every 50 million, in pairs with swapped sides. Goals against the scripted "hard" bots: 80% on average and nobody under 65 (small version: 70 and 55), odd set-ups at most 4 points worse (8).
+- A test whenever everybody has learned from 1.1 million more decisions on average, in pairs with swapped sides. Goals against the scripted "hard" bots: 80% on average and nobody under 65
+  (small version: 70 and 55), odd set-ups at most 4 points worse (8).
 
 ## Tried, and what came of it
 
@@ -58,7 +60,7 @@ All on 26 December 2026, in pairs with swapped sides. Points are damage plus hea
 | | |
 |---|---|
 | four times as many steps, each smaller | worse: 47.6% (+-1.4) of the fights won against the version it came from |
-| hidden layers twice as wide | no gain after 22 million decisions, 51% (+-3) |
+| hidden layers twice as wide | no gain after 22 million decisions, 51% (+-3), with 18 champions. It's 512 and 384 now because 48 are to come, and later nobody has to change it again |
 | only five champions, without gear | got from 64% to 73% (+-2) against "hard" within 28 million. So 18 of them take a lot longer, there are 153 match-ups |
 | the average of the last 5 or 9 versions | no difference: 100.4 and 99.8 (+-.8) |
 | never pressing what is unlikely | no difference: 100.7 (+-.8) |
@@ -110,8 +112,14 @@ with the network, so this also works when the network itself has got a new part 
 - **What's known** keeps its weights, its description and its scale. If its code has changed, it's described again. **What's gone** is dropped.
 - **What's new** has nothing of its own yet, new facts are new inputs with weight zero. So every fight without something new is decided as before, to the 6th digit. OpenAI Five went on like that through
   twenty changes of game and network in 10 months. They reckon 40 without it [1].
-- The training after that gives everything new more fights: a new champion a quarter of them, new gear a place in nearly a quarter of the set-ups. A new champion begins with 1.1 million decisions as a
-  copy of his scripted bot. The old network looks over its shoulder: in fights without anything new, straying from it costs something, less and less over 100 million. And every test has a line old against new.
+- **Wider layers**, too: the old units stay the first ones, and nobody who was there before listens to the new ones yet. The optimizer's memory and all older versions come along. Those only play champions they know.
+- Several new champions at once share what there is, however many they are. First each of them copies his scripted bot for 1.1 million decisions, in about half of all that's played. Until he has learned from
+  10 million of his own he gets twice as many fights and twice as many places in what's learned from as the others, and he tries out more than they do: how much is counted for each champion by himself.
+  A quarter of the fights is for the third of all champions who does worst. New gear has a place in nearly a quarter of the set-ups.
+- The old network looks over its shoulder: in fights without anything new, straying from it costs something, less and less over 100 million. And every test has a line old against new.
+- **A button that's called like one that's known** starts as that one, whoever has it: an R that Sylas has taken from its owner.
+- **What to expect:** tried on 27 December 2026 with five new champions and wider layers after 516 million decisions. After 1.2 million copied ones the new five win 42 to 55% against the scripted bots. The old ones, who had
+  70% before, have 66 to 68% among themselves then, and 68% after 3 million more. Against the network it came from it's even, 50.1% (+-1.9%).
 
 ## 2v2
 
@@ -129,9 +137,11 @@ with the network, so this also works when the network itself has got a new part 
 
 ## Size and speed
 
-- **In the page:** 668,000 weights, a byte each. That's .96 million characters instead of .42, and index.html gets 1.4 million long. With two on a side 718,000.
-- **One decision** (best tenth of many pieces, on a computer full of other programs): 75 us for looking, 158 for the network, 340 without WebAssembly. Today's bots: 196 for both. The aim, well under 100, is
-  missed, but a fight only needs 20 a second, half a percent of one thread. Two against two needs 40, at 159 and 262 us. How long the training takes is in README.md.
+- **The shared layers** are 512 and 384 wide since 27 December 2026, twice what they were, and the judge's 512, 384 and 384. That's meant to be enough for 48 champions, so another one only brings weights of his own,
+  about 38,000 with his buttons and gear. Whether it plays better nobody has seen yet. It doesn't learn slower, because study.py got faster at the same time: 54,000 a second with 48 champions, before 34,000 with 18.
+- **In the page:** 1.43 million weights with 23 champions, a byte each. That's 2.0 million characters, and index.html gets 2.6 million long, 1.04 MB zipped. With 48 champions 2.4 million weights and 3.2 million characters.
+- **One decision**, looking included (best tenth of many pieces, on a computer full of other programs): .24 ms, before the widening .13. A fight needs 20 a second, half a percent of one thread, and three on a phone
+  that's six times slower. How long the training takes is in README.md.
 
 ## Sources
 

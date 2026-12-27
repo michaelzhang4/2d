@@ -55,13 +55,13 @@ const whom = s => s.whom || (s.aim && s.aim !== 'self' ? FOES : SELF);
 
 // How far a skill reaches from where I stand. A size can be a list: [at its start, at its end]
 const widest = v => Array.isArray(v) ? Math.max(...v) : v || 0;
-const span = s => s.aim === 'spot' ? (s.range || 0) + widest(s.r) : Math.max(s.range || 0, (s.ahead || 0) + widest(s.r));
+const span = s => s.aim === 'spot' ? (s.range || 0) + (s.runs || widest(s.r)) : Math.max(s.range || 0, (s.ahead || 0) + widest(s.r));
 
 // What button n of f's would take off someone's health right now, shields aside.
 const PLAIN = { type: 'physical' };
 function bite(f, n, foe) {
   const { c } = f;
-  if (!n) return c.ad * (1 + c.crit * (c.crits - 1)) * through(foe, f, PLAIN);
+  if (!n) return f.fx.blind ? 0 : c.ad * (1 + c.crit * (c.crits - 1)) * through(foe, f, PLAIN);
   const s = form(f, n - 1);
   return c.skills[n - 1].rank ? (s.power ? s.power(f, foe) : s.dmg || 0) * through(foe, f, s) : 0;
 }
@@ -71,7 +71,7 @@ function feel(f, list, out, o = 0) {
   for (let n = 0; n < list.length; n++) {
     const l = list[n], name = l[0], usual = l[1], most = l[2], e = f.fx[name];
     if (usual) out[o++] = lasting(e, usual);
-    if (most) out[o++] = clip((usual ? e ? e.v : 0 : f[name]) / most, 2);
+    if (most) out[o++] = clip((usual ? e ? e.v : 0 : f[name] || 0) / most, 2);
   }
 }
 
@@ -104,7 +104,7 @@ function look(g, f, S, { live, rows }, hide) {
   }
   feel(f, own.body, S.body);
   for (let n = 0, o = 0; n < own.spots.length; n++, o += 5) {
-    const [list, kind] = own.spots[n], at = (g[list] || f[list]).find(p => (p.owner === f || !p.owner) && (kind === null || (p.look ?? p.slot) === kind));
+    const [list, kind] = own.spots[n], at = (g[list] || f[list]).find(p => (p.owner === f || !p.owner) && !(hide && p.veiled) && (kind === null || (p.look ?? p.slot) === kind));
     S.spots[o] = at ? 1 : 0;
     if (at) { S.spots[o + 1] = at.x; S.spots[o + 2] = at.y; S.spots[o + 3] = at.t; S.spots[o + 4] = at.a || 0; }
   }
@@ -122,7 +122,7 @@ function look(g, f, S, { live, rows }, hide) {
 
 // The rest of what I see of an enemy f: what we could do to each other at that moment, and everything of theirs that's about to hit.
 // shots: { x, y at the time `from`, vx, vy, a, r: how close is a hit, to: when it ends, homing, far: whoever is further along isn't hit }
-// blasts: { t: when, hits: is p in it }, or with a path that hurts to cross until then { t, path }
+// blasts: { t: when, hits: is p in it }, with `stays` from then on, or with a path that hurts to cross until then { t, path }
 function watch(g, me, f, S) {
   const { shots, blasts } = S, seen = canSee(f), c = seen ? f.cast : null, d = seen ? f.dash : null, P = f.at, who = seen ? f : Object.assign(Object.create(f), P);      // who: as far as I know
   // Where they'll be in t seconds. A cast in the middle of a dash of their own hits where that ends
@@ -139,9 +139,11 @@ function watch(g, me, f, S) {
   }
   if (d && d.hit) flies(f.x, f.y, Math.atan2(d.vy, d.vx), Math.hypot(d.vx, d.vy), d.r, 0, d.t, false, Infinity);      // whoever a dash touches at its end is hit, too
   for (const k in f.fx) { const { t, r } = f.fx[k]; if (r && seen) { const from = then(t); blasts.push({ t: g.t + t, hits: p => dist(p, from) < r }); } }
-  for (const o of g.things) if (o.owner === f && o.go) blasts.push(o.path ? { t: g.t + o.t, path: o } : { t: g.t + o.t, hits: reaches(o.s, o, o.a) });
+  for (const o of g.things) if (o.owner === f && o.beat) { const T = o.due ? o.due(me) : o.next; if (T <= o.t) blasts.push({ t: g.t + T, hits: chases(o, T, me) }); }
+    else if (o.owner === f && o.go && !o.veiled) blasts.push(o.path ? { t: g.t + o.t, path: o } : o.near ? { t: g.t + (o.arm || 0), hits: p => dist(o, p) < o.near, stays: true } : { t: g.t + o.t, hits: reaches(o.s, o, o.a) });
   if (!c || !telegraphed(c.s)) return;
-  const spot = c.s.aim === 'spot';
+  const spot = c.s.aim === 'spot', { runs } = c.s;
+  if (runs) return flies(c.x, c.y, c.a, c.s.speed, c.s.w, c.t, runs / c.s.speed);
   if (c.s.speed && c.s.aim !== 'target') return flies(f.x, f.y, c.a, c.s.speed, widest(c.s.w), c.t, (spot ? dist(f, c) : c.s.range) / c.s.speed);
   blasts.push({ t: g.t + c.t, hits: c.s.aim === 'target' ? () => true : reaches(c.s, spot ? { x: c.x, y: c.y, r: f.r } : then(c.t), c.a) });
 }
@@ -153,7 +155,7 @@ function dangers(g, me, shots, blasts, u, X, o) {
   if (!fly.length && !blasts.length) return;
   const hurts = (T, from, p) => {
     for (const { x, y, vx, vy, r, from: start, to, far } of fly) { const k = T - start; if (k >= 0 && T <= to && Math.hypot(x + vx * k - p.x, y + vy * k - p.y) < r + 7 && (p.x - x) * vx + (p.y - y) * vy <= far) return true; }
-    for (const b of blasts) if (b.path ? T < b.t && crosses(b.path, from, p) : Math.abs(b.t - T) < .0251 && b.hits(p)) return true;
+    for (const b of blasts) if (b.path ? T < b.t && crosses(b.path, from, p) : (b.stays ? T > b.t : Math.abs(b.t - T) < .0251) && b.hits(p)) return true;
     return false;
   };
   for (let i = 0; i < 17; i++) {
@@ -332,7 +334,7 @@ function observe(g, me, X, o) {
 // Is there nothing it could change for the next moment, because it's stunned or in the middle of something?
 const busy = me => {
   const { cast: c, dash: d, fx, brain: b } = me, held = t => t > TICK;
-  if (!(['stun', 'air', 'pin'].some(k => fx[k] && held(fx[k].t)) || (c && !c.s.walk && !c.s.open && held(c.t)) || (d && !d.open && held(d.t)))) return false;
+  if (!(['stun', 'air', 'pin', 'fear', 'charm', 'taunt'].some(k => fx[k] && held(fx[k].t)) || (c && !c.s.walk && !c.s.open && held(c.t)) || (d && !d.open && held(d.t)))) return false;
   for (let n = 0; n < b.size; n++) if (b.list[n].n && b.list[n].can) return false;
   return true;
 };
@@ -344,7 +346,7 @@ function aimPoint(me, s, n, { f, spot: P, u }) {
   if (n >= SPOTS) { const a = me.brain.u + (n - SPOTS) * TAU / 16, far = s.range || 500; return { x: me.x + Math.cos(a) * far, y: me.y + Math.sin(a) * far }; }
   if (s.aims) { const all = s.aims(me, Object.assign(Object.create(f), P)); return all[n % all.length]; }
   if (s.stab) { const a = u + Math.PI + (n % 7 - 3) * TAU / 8, out = s.stab * (.4 + .25 * Math.floor(n / 7)); return { x: P.x + Math.cos(a) * out, y: P.y + Math.sin(a) * out }; }
-  const reach = Math.max(100, 340 * (s.cast + (s.speed ? dist(me, P) / s.speed : 0)));
+  const reach = Math.max(100, 340 * (s.cast + flightTime(s, dist(me, P))));
   const side = (n % 7 - 3) / 3 * reach, out = (Math.floor(n / 7) - 1) * .6 * reach, p = { x: P.x + Math.cos(u) * out - Math.sin(u) * side, y: P.y + Math.sin(u) * out + Math.cos(u) * side };
   return s.put ? s.put(me, p) : p;
 }
@@ -376,7 +378,7 @@ function act(g, me, k, aim) {
      wide     me, the same way, the places and the others. Of several further enemies, or friends, the largest number each
      deep     one more layer. From there: how good is each way to walk, what am I looking for in a button, where to aim
    A button's score is how well its numbers fit what I'm looking for. Each champion also has a small part of its own, which adds to all scores. */
-const KEY = 48, HELD = 32, LAND = 32, SETUP = 128, SIDE = 96, WIDE = 256, DEEP = 192, HEADS = 2 * KEY + WALKS + 3, SMALL = 32, SAYS = WALKS + HAND + 1 + 4 * AIMS + 1;       // + 3 and + 1: up to a multiple of 4
+const KEY = 48, HELD = 32, LAND = 32, SETUP = 128, SIDE = 96, WIDE = 512, DEEP = 384, HEADS = 2 * KEY + WALKS + 3, SMALL = 32, SAYS = WALKS + HAND + 1 + 4 * AIMS + 1;       // + 3 and + 1: up to a multiple of 4
 // [name, numbers in, numbers out, does it add a bias]
 function partsOf({ gear, buttons, lands, common, traits, marks, team }) {
   const about = ABOUT + common.reduce((n, [, t, v]) => n + !!t + !!v, 0);

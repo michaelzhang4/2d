@@ -1,5 +1,6 @@
 # The network in PyTorch: the same sums as in bots.js, a judge that's only needed for training, and grow(), which moves what's been learned into a bigger one.
-import math, types, torch, torch.nn as nn, torch.nn.functional as F
+import math, types, numpy as np, torch, torch.nn as nn, torch.nn.functional as F
+JUDGE = 512, 384, 384                                      # the judge's layers: wide, deep, and one for everybody in the fight together. The bot's sizes are in bots.js
 NONE, WORN = 65535, 15                                      # in lists of names: nothing there. The most runes and items that somebody can have
 
 def lin(ins, outs, size=1., bias=True):
@@ -10,6 +11,9 @@ def several(first, size):                                  # 1 for everything th
     z = first.new_zeros((len(first), size + 1), dtype=torch.float32); return z.scatter_add(1, first.clamp(max=size), torch.ones_like(first, dtype=torch.float32))[:, :size]
 def rows(table, which):                                    # these rows of a table, zeros for NONE. Learning through table[which] takes the card 30 times as long when many want the same row
     return F.embedding(which.clamp(max=len(table)), F.pad(table, (0, 0, 0, 1)))
+def own(x, who, w, c=None):                                # x [row, input] through the matrix that this row's champion has in w. c: the rows come champion after champion of this list, as many of each. With 48 of them that takes a tenth of the time
+    if c is None: return spread(x, who, w.shape[1], len(w)) @ w.reshape(-1, w.shape[2])
+    return torch.bmm(x.reshape(len(c), -1, w.shape[1]), w.index_select(0, c)).reshape(-1, w.shape[2])
 
 class Size:                                                # how big everything is, and what every input is called. said: from inputs.js
     def __init__(s, eyes, said):
@@ -47,16 +51,16 @@ class Eye(nn.Module):                                      # from what a fighter
         s.mine, s.his, s.on = (nn.Parameter(torch.zeros(z.CH, i, o)) for i, o in ((z.traits, wide), (z.traits + z.marks, z.SIDE), (z.marks, z.SIDE)))
         if z.team > 1: s.wide.weight.data[:, -2 * z.SIDE:] = 0
         s.side.weight.data[:, z.common + z.THEIRS - 3:z.common + z.THEIRS] = 0      # turned, turned aside, friend: always 0 with a single enemy
-    def forward(s, r):
-        z, own = s.z, lambda x, who, w: spread(x, who, w.shape[1], z.CH) @ w.reshape(-1, w.shape[2]); gear, button = s.gear(), s.button(); setup, held = gear[:, :z.SETUP], gear[:, z.SETUP:].reshape(-1, z.HELD)
+    def forward(s, r, c=None):                             # c: see own()
+        z, gear, button = s.z, s.gear(), s.button(); setup, held = gear[:, :z.SETUP], gear[:, z.SETUP:].reshape(-1, z.HELD)
         setups = lambda k, worn, sheet: F.relu(s.sheet(sheet) + rows(s.who, k[:, 0]) + several(worn, z.G) @ setup); holds = lambda up, worn: spread(up, worn[:, :z.LIVE], z.STATES, z.G) @ held + s.held; keys = lambda which, x: F.relu(rows(button, which) + s.press(x))
         # the others, each by himself
         there = r.they[:, z.common:z.common + 1]; me = r.who.repeat_interleave(z.places, 0); shift, turn = s.tone(setups(r.whom, r.they_wear, r.their_sheet)).chunk(2, 1)
-        h = s.side(torch.cat([r.they, keys(r.hand, r.hands).sum(1), holds(r.their_gear, r.they_wear)], 1)) + own(r.theirs, r.whom, s.his) + own(r.on, me, s.on)
+        h = s.side(torch.cat([r.they, keys(r.hand, r.hands).sum(1), holds(r.their_gear, r.they_wear)], 1)) + own(r.theirs, r.whom, s.his) + own(r.on, me, s.on, c)
         side = (F.relu(h * (1 + turn) + shift) * there).reshape(-1, z.places, z.SIDE); far = [side[:, 1:z.team].amax(1), side[:, z.team:].amax(1)] if z.team > 1 else []      # of several further enemies, or friends, the largest number each
         # and me
         mine = keys(r.row, r.mine) * (r.row < NONE)[:, :, None]; land = F.relu(rows(s.land, r.land) + s.site(r.sites)) * (r.land < NONE)[:, :, None]; shift, turn = s.mood(setups(r.who, r.worn, r.sheet)).chunk(2, 1)
-        h = s.wide(torch.cat([r.me, mine.sum(1), holds(r.gear, r.worn), land.sum(1), side[:, 0], *far], 1)) + own(r.own, r.who, s.mine)
+        h = s.wide(torch.cat([r.me, mine.sum(1), holds(r.gear, r.worn), land.sum(1), side[:, 0], *far], 1)) + own(r.own, r.who, s.mine, c)
         return F.relu(s.deep(F.relu(h * (1 + turn) + shift))), mine, side
 
 class Own(nn.Module):                                      # a layer with weights of its own for each champion. x is [champion, sample, input], c says which champions those are
@@ -67,13 +71,14 @@ class Bot(nn.Module):
     def __init__(s, z, about=None):
         super().__init__(); s.z = z; s.eye = Eye(z, about, z.WIDE, z.DEEP); s.heads, s.at, s.aim = lin(z.DEEP, z.HEADS, .03), lin(z.SIDE, 2 * z.KEY, .03), lin(z.KEY, z.AIMS + 3, .03); s.small, s.says = Own(z.CH, z.DEEP, z.SMALL), Own(z.CH, z.SMALL, z.SAYS, 0.)
     def forward(s, r, c):                                  # rows champion after champion of the list c, as many of each. Scores: the ways to walk, then what can be pressed
-        z, K = s.z, s.z.KEY; deep, keys, side = s.eye(r); heads = s.heads(deep); own = s.says(F.relu(s.small(deep.reshape(len(c), -1, z.DEEP), c)), c).reshape(-1, z.SAYS)
-        wish = F.pad(s.at(side), (0, 0, 0, 1)).gather(1, r.place.clamp(max=z.places)[:, :, None].expand(-1, -1, 2 * K)); fits = ((heads[:, None, :K] + wish[:, :, :K]) * keys).sum(2) + own[:, z.WALKS:z.WALKS + z.HAND + 1].gather(1, r.n.clamp(max=z.HAND))
-        s.last = heads[:, K:2 * K], wish[:, :, K:], keys, own
-        return torch.cat([heads[:, 2 * K:2 * K + z.WALKS] + own[:, :z.WALKS], fits], 1).masked_fill(torch.cat([torch.zeros_like(own[:, :z.WALKS], dtype=torch.bool), r.can != 1], 1), -1e9)
+        z, K = s.z, s.z.KEY; deep, keys, side = s.eye(r, c); fit, aim, walks, _ = s.heads(deep).split([K, K, z.WALKS, 3], 1)
+        own, buttons, aims, _ = s.says(F.relu(s.small(deep.reshape(len(c), -1, z.DEEP), c)), c).reshape(-1, z.SAYS).split([z.WALKS, z.HAND + 1, 4 * z.AIMS, 1], 1)
+        wish, wish_aim = F.pad(s.at(side), (0, 0, 0, 1)).split(K, 2); place = r.place.clamp(max=z.places)      # what I'm looking for in a button for each of the others, the last one is myself
+        fits = torch.bmm(wish + fit[:, None], keys.transpose(1, 2)).gather(1, place[:, None])[:, 0] + buttons.gather(1, r.n.clamp(max=z.HAND)); s.last = aim, wish_aim, place, keys, aims
+        return torch.cat([walks + own, fits], 1).masked_fill(torch.cat([torch.zeros_like(own, dtype=torch.bool), r.can != 1], 1), -1e9)
     def aims(s, k, n):                                     # where to aim, after forward(): k is the place in the list, n the skill, 1 to 4
-        z = s.z; heads, wish, keys, own = s.last; one = lambda x: x.gather(1, k[:, None, None].expand(-1, 1, x.shape[2]))[:, 0]
-        return s.aim(F.relu(heads + one(wish) + one(keys)))[:, :z.AIMS] + own[:, z.WALKS + z.HAND + 1:-1].reshape(-1, 4, z.AIMS).gather(1, (n - 1).clamp(0, 3)[:, None, None].expand(-1, 1, z.AIMS))[:, 0]
+        z = s.z; aim, wish, place, keys, own = s.last; one = lambda x, i: x.gather(1, i[:, None, None].expand(-1, 1, x.shape[2]))[:, 0]
+        return s.aim(F.relu(aim + one(wish, place.gather(1, k[:, None])[:, 0]) + one(keys, k)))[:, :z.AIMS] + one(own.reshape(-1, 4, z.AIMS), (n - 1).clamp(0, 3))
     def parts(s):                                          # in the order of partsOf() in bots.js: name, weights by input, bias. Descriptions aren't needed any more, every row is worked out here
         z, e = s.z, s.eye; gear = e.gear(); w = lambda l: (l.weight.T, l.bias)
         yield 'gear', gear[:, :z.SETUP], None; yield 'held', gear[:, z.SETUP:].reshape(-1, z.HELD), e.held; yield 'button', e.button(), None; yield 'who', e.who, None; yield 'press', *w(e.press); yield 'land', e.land, None
@@ -96,7 +101,7 @@ class Bot(nn.Module):
 
 class Judge(nn.Module):                                    # how good is this for me? It gets what everybody sees, so it knows the truth. Any number of fighters, each through the same eye
     def __init__(s, z, about):
-        super().__init__(); s.eye = Eye(z, about, 384, 256); s.me, s.foes = lin(256, 384), lin(256, 384, 1., False); s.friends = lin(256, 384, 0., False) if z.team > 1 else None; s.second, s.out = lin(384, 256), lin(256, 1, .1)
+        super().__init__(); w, d, h = JUDGE; s.eye = Eye(z, about, w, d); s.me, s.foes = lin(d, h), lin(d, h, 1., False); s.friends = lin(d, h, 0., False) if z.team > 1 else None; s.second, s.out = lin(h, 256), lin(256, 1, .1)
     def forward(s, me, others, side, sides):               # what the eye says about me and about [sample, other fighter], which side I'm on and which side they are, NONE is nobody
         most = lambda on: (others * on[:, :, None]).amax(1); h = s.me(me) + s.foes(most((sides != side[:, None]) & (sides < NONE)))
         if s.friends is not None: h = h + s.friends(most(sides == side[:, None]))
@@ -112,21 +117,46 @@ def places(z, about, bot):                                 # about: descriptions
     if bot:
         for k in 'small.w', 'small.b', 'says.w', 'says.b': out[k] = [n['who'], None, None]
     return out
-def grow(new, old, now, was):                              # new: weights of a network that's just been made, old: of the one that has learned something, both as {name: tensor}. now, was: places() of both, the old one's as it was saved with it. So it doesn't matter if the network looks at new kinds of things since then
-    out = {}
+def units(k, had, has):                                    # where the units of a hidden layer are once it has more of them: they stay the first ones. What turns a layer up and down has two numbers for each, first all of one kind and then all of the other
+    return [*range(had)] if had == has or k.split('.')[-2:][0] not in ('mood', 'tone') else [*range(had // 2), *range(has // 2, (has + had) // 2)]
+def named(t, o, names, before, start):                     # what stood in o under a name, where that name is now. As big as t, but in hidden layers as big as o
+    fresh = t[tuple(slice(o.shape[i] if l is None else None) for i, l in enumerate(names))].clone(); fresh = fresh if start else torch.zeros_like(fresh)
+    if isinstance(names[1], list) and isinstance(names[1][0], list):                           # every champion has names of their own along the second side
+        for c, who in enumerate(names[0]):
+            if who not in before[0]: continue
+            b = before[0].index(who); at = {name: i for i, name in enumerate(before[1][b]) if name != '-'}
+            for i, name in enumerate(names[1][c]):
+                if name in at: fresh[c, i] = o[b, at[name]]
+        return fresh
+    side = 1 if names[0] is None else 0; at = {name: i for i, name in enumerate(before[side])}; pairs = [(i, at[name]) for i, name in enumerate(names[side]) if name in at]
+    if pairs: to, frm = (torch.tensor(l, device=t.device) for l in zip(*pairs)); fresh.index_copy_(side, to, o.index_select(side, frm))
+    return fresh
+def grow(new, old, now, was, quiet=True):                  # new: weights of a network that's just been made, old: of the one that has learned something, both as {name: tensor}. now, was: places() of both, the old one's as it was saved with it. So it doesn't matter if the network looks at new kinds of things since then
+    out = {}                                               # quiet: whatever was there before hears nothing yet from new units in a hidden layer, so it still says the same
     for k, t in new.items():
-        o = old.get(k)
-        if k not in now and o is not None and o.shape == t.shape: out[k] = o.clone(); continue
-        if k not in now: out[k] = torch.zeros_like(t); continue           # friends, once there are any
-        if o is None: out[k] = t.clone(); continue                        # a new kind of thing. It may say what it likes, nothing listens to it yet
-        fresh = t.clone() if k.startswith('small') else torch.zeros_like(t); names, before = now[k], was[k]; out[k] = fresh      # what's new says nothing yet. Only a hidden layer needs a start
-        if isinstance(names[1], list) and isinstance(names[1][0], list):                       # every champion has names of their own along the second side
-            for c, who in enumerate(names[0]):
-                if who not in before[0]: continue
-                b = before[0].index(who); at = {name: i for i, name in enumerate(before[1][b]) if name != '-'}
-                for i, name in enumerate(names[1][c]):
-                    if name in at: fresh[c, i] = o[b, at[name]]
-            continue
-        side = 1 if names[0] is None else 0; at = {name: i for i, name in enumerate(before[side])}; pairs = [(i, at[name]) for i, name in enumerate(names[side]) if name in at]
-        if pairs: to, frm = (torch.tensor(l, device=t.device) for l in zip(*pairs)); fresh.index_copy_(side, to, o.index_select(side, frm))
+        o, n = old.get(k), t.clone(); out[k] = n
+        if o is None: continue                             # a new kind of thing, or friends, once there are any. It may say what it likes, nothing listens to it yet
+        if k in now: o = named(t, o, now[k], was[k], k.startswith('small'))      # what's new says nothing yet. Only a hidden layer needs a start
+        at = [units(k, *sizes) for sizes in zip(o.shape, t.shape)]; to = 0 if k.endswith(('weight', 'bias')) else t.dim() - 1
+        if quiet: n.index_fill_(to, torch.tensor(at[to], device=t.device), 0.)
+        n[torch.meshgrid(*(torch.tensor(l, device=t.device) for l in at), indexing='ij')] = o
     return out
+def alike(net, z, old):                                    # a new button that's called like ones that were there before, such as an R that somebody takes from its owner, starts as what those are on average
+    with torch.no_grad():
+        t, called = net.eye.button(), lambda k: k.split(' ', 1)[-1]
+        for i, k in enumerate(z.buttons):
+            same = [j for j, o in enumerate(z.buttons) if o in old and called(o) == called(k)]
+            if k not in old and same: net.eye.button.own[i] = t[same].mean(0) - t[i] + net.eye.button.own[i]
+def narrower(parts, wide, deep):                           # the parts of a network, as in Size, from when it had fewer units in those two layers
+    outs_, ins_ = {'mood': 2 * wide, 'wide': wide, 'mine': wide, 'deep': deep}, {'deep': wide, 'heads': deep, 'small': deep}
+    return {k: (ins[:ins_.get(k.split()[0])], outs_.get(k.split()[0], outs), bias) for k, (ins, outs, bias) in parts.items()}
+def carry(flat, was, now):                                 # an older version, as Bot.floats() has it, in a network that has grown since. was, now: the parts of both. All that's new says nothing in there
+    old, at, out = {}, 0, []
+    for k, (ins, outs, bias) in was.items(): n = (len(ins) + bias) * outs; old[k] = flat[at:at + n].reshape(-1, outs), {name: i for i, name in enumerate(ins) if name != '-'}; at += n
+    if at != len(flat): raise ValueError(f"{len(flat)} numbers don't fit {at}")
+    for k, (ins, outs, bias) in now.items():
+        t = np.zeros((len(ins) + bias, outs), flat.dtype); out.append(t)
+        if k not in old: continue                          # a new champion
+        w, rows = old[k]; to = units(k + '.', w.shape[1], outs); pairs = [(i, rows[name]) for i, name in enumerate(ins) if name in rows] + ([(len(ins), len(w) - 1)] if bias else [])
+        if pairs: i, j = zip(*pairs); t[np.ix_(i, to)] = w[[*j]]
+    return np.concatenate([t.reshape(-1) for t in out])

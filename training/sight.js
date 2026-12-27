@@ -8,7 +8,7 @@
 // The effects in a list as numbers, like feel(). The code is written for that list, so that every effect is read from its own place
 const feeler = list => {
   let n = 0;
-  const lines = list.map(([name, usual, most]) => `e = fx.${name}; ${usual ? `X[o + ${n++}] = e === undefined ? 0 : .2 + .8 * Math.min(1, e.t / ${usual}); ` : ''}${most ? `v = ${usual ? '(e === undefined ? 0 : e.v)' : `f.${name}`} / ${most}; X[o + ${n++}] = v > 2 ? 2 : v < -2 ? -2 : v; ` : ''}`);
+  const lines = list.map(([name, usual, most]) => `e = fx.${name}; ${usual ? `X[o + ${n++}] = e === undefined ? 0 : .2 + .8 * Math.min(1, e.t / ${usual}); ` : ''}${most ? `v = ${usual ? '(e === undefined ? 0 : e.v)' : `(f.${name} || 0)`} / ${most}; X[o + ${n++}] = v > 2 ? 2 : v < -2 ? -2 : v; ` : ''}`);
   return new Function('f', 'X', 'o', `const { fx } = f; let e, v;\n${lines.join('\n')}`);
 };
 const feelAll = feeler(EYES.common), feelers = Object.fromEntries(Object.entries(EYES.own).map(([k, o]) => [k, { body: feeler(o.body), marks: feeler(o.marks) }]));
@@ -60,8 +60,8 @@ const states = (live, G) => {                              // what gear is up to
     G[o + 2] = most ? Math.min(1, stacks / most) : 0; G[o + 3] = s.up ? 1 : 0;
   }
 };
-// look(), but for everybody at once. cast: the one that can be seen     hides: there's something that only they themselves know: another cast, or where they are
-function show(g, f, A, S, cast, hides) {
+// look(), but for everybody at once. cast: the one that can be seen     hides: there's something that only they themselves know: another cast, or where they are     foe: for the enemy, who isn't told what's veiled either
+function show(g, f, A, S, cast, hides, foe) {
   const out = hides && !canSee(f), at = out ? f.at : f, { c, fx } = f, d = out ? null : f.dash, w = out ? null : f.windup, { F, press: P, far } = S, K = c.seen || digest(c), quick = attackSpeed(f), pace = speedOf(f);
   S.t = g.t; S.c = c; S.x = at.x; S.y = at.y; S.vx = at.vx; S.vy = at.vy; S.pace = pace; S.gone = out || !canTarget(f); S.hp = f.hp; S.reach = far[0] = reach(f);
   S.cast = !!cast; if (cast) { S.ca = cast.a; S.cx = cast.x; S.cy = cast.y; }
@@ -87,7 +87,7 @@ function show(g, f, A, S, cast, hides) {
   A.body(f, S.body, 0);
   for (let n = 0, o = 0; n < spots.length; n++, o += 5) {
     const list = g[spots[n][0]] || f[spots[n][0]], kind = spots[n][1]; let at = null;
-    for (let i = 0; i < list.length && !at; i++) { const p = list[i]; if ((p.owner === f || !p.owner) && (kind === null || (p.look ?? p.slot) === kind)) at = p; }
+    for (let i = 0; i < list.length && !at; i++) { const p = list[i]; if ((p.owner === f || !p.owner) && !(foe && p.veiled) && (kind === null || (p.look ?? p.slot) === kind)) at = p; }
     S.spots[o] = at ? 1 : 0;
     if (at) { S.spots[o + 1] = at.x; S.spots[o + 2] = at.y; S.spots[o + 3] = at.t; S.spots[o + 4] = at.a || 0; }
   }
@@ -102,9 +102,10 @@ function glance(g) {
   g.beat = g.beat === undefined ? 0 : g.beat + 1;
   for (const f of g.fighters) {
     const A = f.sight || (f.sight = new Sight(f)), S = A.now = A.seen[g.beat & 3], c = f.cast;
-    show(g, f, A, S, c, false);
-    S.hidden = !canSee(f) || (!!c && !telegraphed(c.s));
-    if (S.hidden) show(g, f, A, S.veiled || (S.veiled = new Moment()), null, true);      // an enemy's quick cast can't be seen before it's fired, and one who hides not at all
+    show(g, f, A, S, c, false, false);
+    const hides = !canSee(f) || (!!c && !telegraphed(c.s)); S.hidden = hides;
+    for (let n = 0; n < g.things.length && !S.hidden; n++) S.hidden = g.things[n].owner === f && !!g.things[n].veiled;
+    if (S.hidden) show(g, f, A, S.veiled || (S.veiled = new Moment()), hides ? null : c, hides, true);      // an enemy's quick cast can't be seen before it's fired, and one who hides not at all. A veiled trap neither
   }
 }
 
@@ -114,7 +115,7 @@ function bites(g, f, foe) {
   const A = f.sight, { bites: B } = A, { c } = f;
   if (A.at === g.beat && A.on === foe) return B;
   const plain = through(foe, f, PLAIN), spell = through(foe, f, MAGIC);
-  B[0] = c.ad * (1 + c.crit * (c.crits - 1)) * plain;
+  B[0] = f.fx.blind ? 0 : c.ad * (1 + c.crit * (c.crits - 1)) * plain;
   for (let i = 0; i < 4; i++) {
     const s = A.s[i];
     B[i + 1] = c.$[i].rank ? (s.power ? s.power.call(s.s, f, foe) : s.dmg || 0) * (s.type === 'magic' ? spell : s.type === 'true' ? 1 : s.crit > 1 ? through(foe, f, s) : plain) : 0;

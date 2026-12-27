@@ -10,7 +10,8 @@ Until the first training is done, the game has whatever it was given last.
 ## Setting it up
 
 Needs Node (22 is here) and Python with PyTorch and numpy (here that's Python 3.13. If `python` says that there's no torch, it's another one: write `py -3.13` instead). On another computer: `pip install numpy`,
-then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5 GB), and an Nvidia card with 3 GB free. Then, in this folder, see whether everything fits together. That takes about 5 minutes:
+then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5 GB), and an Nvidia card with 3 GB free (4 with 48 champions).
+Then, in this folder, see whether everything fits together. That takes about 5 minutes:
 
     node eyes.js ../index.html eyes.json
     node check.js ../index.html eyes.json
@@ -35,13 +36,15 @@ then `pip install torch --index-url https://download.pytorch.org/whl/cu124` (2.5
 
       do { python learn.py --run runs/main --page ../index.html --workers 8; if ($LASTEXITCODE) { Start-Sleep 60 } } while ($LASTEXITCODE)
 
-- **See how it's doing:** `runs/main/log.txt`. A line starting with TEST comes every 50 million decisions: how many fights out of 100 it wins against the scripted "hard" bots, both with gear, for each champion.
+- **See how it's doing:** `runs/main/log.txt`. A line starting with TEST comes whenever everybody has learned from 1.1 million more decisions on average (`--test`), so every 25 million with 23 champions:
+  how many fights out of 100 it wins against the scripted "hard" bots, both with gear, for each champion.
   Next to it stands what it's rewarded for, damage dealt plus health left: 100 is even, 200 a perfect fight.
   It ends by itself after 1.8 billion decisions. 300 million (`--until 300e6`) is a small version.
 - **What to expect:** the first TEST comes after the 20 million copied decisions, with around 40%, because a copy is worse than what it copies. From there it has to rise. On 25 December 2026
   it was 35% after 3 million copied ones, 46% after 6 million, 49% after 9, 54% after 19, 57% after 29, 60% after 49 and 61% after 69. **If it isn't above 50% at 50 million and higher still at 100 million, something's wrong:** stop it and look for the mistake.
 - **Other heavy programs should be off.** The training gives way to everything else, so next to a game or a video render it nearly stands still.
-  It takes about 1 GB of memory with 4 workers and 2.2 GB of the card's. When less than 1.5 GB of memory are free, it saves, gives its own back and waits, and goes on by itself later. `--room 3000` leaves other programs 3 GB, `--room 0` never waits.
+  It takes about 1 GB of memory with 4 workers and 2.3 GB of the card's with 23 champions, with 48 about 3.4.
+  When less than 1.5 GB of memory are free, it saves, gives its own back and waits, and goes on by itself later. `--room 3000` leaves other programs 3 GB, `--room 0` never waits.
 
 When it's done, or in between:
 
@@ -65,11 +68,13 @@ It replaces the block TRAINED BOTS at the end of the sim and the line of numbers
 
       python learn.py --run runs/next --grow runs/main/state.pt --page ../index.html --until 1.9e9
 
-  Everything that's known stays as it is, only what's new gets described and learned: more fights have it, and a new champion starts as a copy of his scripted bot. Every test also says whether it has got worse
-  at what it could do before. `--until` counts what it had learned before as well, so this is 100 million more.
+  Everything that's known stays as it is, only what's new gets described and learned: more fights have it, and new champions start as copies of their scripted bots, any number of them at once. Every test also says
+  whether it has got worse at what it could do before. The same line goes on with that run later. `node check.js grown` compares both networks: do they still play all the old fights in the same way, right after growing?
+  Whoever plays differently in the new page has been described again and is left out there.
+  `--until` counts what it had learned before as well, so this is 100 million more.
 - People's favourite set-ups are in `picks-runes.json` and `picks-items.json`. A champion who isn't in there gets those of similar ones.
 - If the engine itself has changed, or `bots.js`: `node check.js ../index.html runs/main/eyes.json`. `sight.js` sees the same as `observe()` in bots.js, only faster, and has to change along with it. Until it does,
-  the workers notice that and see the slow way. The same goes for `fast.js` and `alike.js`, which make the game faster for the workers: whenever the page has changed, learn.py first compares 200 fights with
+  the workers notice that and see the slow way. The same goes for `fast.js` and `alike.js`, which make the game faster for the workers: whenever the page has changed, learn.py first compares some hundred fights with
   those of the page. If a single one differs, it says so and everybody plays the slower version until that has been put right.
 
 ## Two against two
@@ -90,7 +95,7 @@ On the first day it plays like one against one, and learns the rest from there. 
 
 Measured on 26 December 2026, next to other programs that kept all 12 threads busy: a decision costs about 160 us of processor time, Python included. 4 workers with 2 threads for all of them together made 5,600 to
 10,500 a second, and four of five are learned from. The other columns are worked out. In the last one the graphics card, an old GTX 1080, is the limit: it can decide 98,000 times and learn from that in 2.6 seconds.
-`log.txt` says after a few minutes how fast it really is.
+With 23 champions, their new gear and wider layers a decision costs about 200 us (27 December 2026), so the first three columns take a quarter longer. `log.txt` says after a few minutes how fast it really is.
 
 - **One night** of 8 hours brings about 800 million decisions if nothing else is running, more than twice the small version, and next to other programs 140 million for every thread that it gets. The next evening it
   goes on where it was, so the good version takes three nights.
