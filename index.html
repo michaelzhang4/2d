@@ -3026,8 +3026,8 @@ function aims(me, n) {
   return y;
 }
 
-// Pick from scores: usually the best, sometimes a close second so it isn't predictable.
-const HEAT = .5;
+// Pick from scores by chance, each as often as the network likes it. Its favourites come most, but nobody can be sure of them. With less HEAT they come even more often: a bit stronger, but easy to read.
+const HEAT = 1;
 function choose(from, n, allowed) {
   let best = 0, top = -Infinity;
   for (let i = 0; i < n; i++) if (allowed(i)) {

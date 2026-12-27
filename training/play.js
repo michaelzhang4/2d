@@ -5,7 +5,7 @@
 //   hall.load(v, floats): the weights of version v, all of bots.js's parts one after the other
 //   hall.run({ next, over, heat })
 //     next() -> { lv, all: [{ key, gear, bot: a version's number, or a name such as 'hard' or 'old', told: gear it's told it has instead }] }, or null if there are no more
-//     over(fight, winner's side or -1, g): it's finished     heat: 1 as in training, .5 as in the page     step(g): after each decision     heard({ f, n, s, it }): of every button used
+//     over(fight, winner's side or -1, g): it's finished     heat: 1 as in training and in the page, .5 as in the tests     step(g): after each decision     heard({ f, n, s, it }): of every button used
 //     chose(j, f): somebody has decided     broken({ fight, t, error }): something in the game went wrong. That fight ends there and counts for nobody, all others go on
 //   With eyes.team 2, a fight can have two or four fighters. The game only knows two so far: what makes a fight of four and plays it on is make and step below, see duos.js
 const fs = require('fs'), path = require('path'), world = require('./world.js');
