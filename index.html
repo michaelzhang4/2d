@@ -419,10 +419,12 @@ const lastSeen = f => canSee(f) ? f : f.at;                // where they are, as
 
 /* ---- status effects: fighter.fx[name] = { t: seconds left, v: strength } ----
    stun, air, pin: can't act (air is a knock-up or a pull, pin is being suppressed)     root: can't walk or dash     hush: silenced, no skills and no items
+   fear: can't act either, but walks: straight away from `from`, see flee()
    unarmed: can't start an attack     blind: their attacks miss     immune: nothing holds or slows them     stuck: can't walk     slow, haste: move speed     quick, numb: attack speed, up and down
-   ghost: can't be touched. With a `den`, a circle { x, y, r }, only from outside of it: that stops hits, holds and shots, but not what's already on them     stealth: nobody sees them and nobody bumps into them, from hide(). Their kit ends it when they give themselves away     parry: blocks everything     shield: soaks v damage     bleed: v stacks
+   ghost: can't be touched. With a `den`, a circle { x, y, r }, only from outside of it: that stops hits, holds and shots, but not what's already on them. With v 1 that too, see stasis()     stealth: nobody sees them and nobody bumps into them, from hide(). Their kit ends it when they give themselves away     parry: blocks everything     shield: soaks v damage     bleed: v stacks
    drift: walks through people     evade: dodges attacks and skills with on-hit effects, v of them so far
    shred, bare: the share v of their armor, of their magic resist is gone for now     revealed: true sight, the enemy sees them even while they hide
+   zombie: dead, but still fighting, v: for how many seconds if nothing heals them. If they take the enemy along it's a draw, see fall()
    doom: dead as soon as less than the share v of their maximum health is left, from doom(). The ui block draws a line there on their health bar
    flux, mark, might, cripple, blade, storm, keen, weak and more each belong to one champion, see the roster
    What else can be on an effect:   end(): happens when its time is up     stats: what it adds to the sheet, see lend()
@@ -431,7 +433,7 @@ const give = (f, name, t, v = 0, fades) => f.fx[name] = { t, v, fade: fades && v
 const extend = (f, name, t) => give(f, name, Math.max(t, f.fx[name] ? f.fx[name].t : 0));       // never cuts a longer one short
 const hide = (f, t) => { f.hid = true; give(f, 'stealth', t); };
 const amount = (f, name) => f.fx[name] ? f.fx[name].v : 0;
-const helpless = f => !!(f.fx.stun || f.fx.air || f.fx.pin);
+const helpless = f => !!(f.fx.stun || f.fx.air || f.fx.pin || f.fx.fear);
 const softCap = v => v > 490 ? v * .5 + 230 : v > 415 ? v * .8 + 83 : v < 220 ? v * .5 + 110 : v;            // League softens both extremes
 const rawSpeed = f => {                                    // before that, for skills that go by it
   const c = f.c, more = 1 + c.boost;                       // that much stronger is every bonus
@@ -451,23 +453,43 @@ const total = (me, hook, g, ...rest) => { let n = 0; for (const it of me.hooks[h
 // sure: it reaches them even while they've vanished     from: where it comes from, if that isn't where the enemy stands. It only matters for a ghost with a den
 function resists(g, f, hard, sure, from = f.foe) {
   if (f.fx.parry && hard) f.fx.parry.v = 1;                // remember that the parry stopped more than damage
-  return g.winner || (f.fx.ghost && !sure && !lets(f.fx.ghost, from)) || f.fx.parry;
+  return g.winner || (f.fx.ghost && (!sure || f.fx.ghost.v) && !lets(f.fx.ghost, from)) || f.fx.parry;
 }
 
 // Would this hold or slow fail, although it reaches them?
 const immune = (f, name) => !!f.fx.immune || ((name === 'air' || name === 'pin') && !!f.dash && !!f.dash.firm);
 const halt = f => { const d = f.dash; if (d && !d.firm) { f.dash = null; if (d.stop) d.stop(); } };
-const HOLDS = ['stun', 'air', 'pin', 'root'];                                   // whoever has one of these can't walk
+const HOLDS = ['stun', 'air', 'pin', 'root', 'fear'];                           // whoever has one of these can't walk, or not where they want to
+// The slow that counts out of several. Those of skills with `mixes` multiply with each other and are like one: 35% and 50% make 67.5%
+function slowest(slows) {
+  let [top] = slows, n = 0, left = 1;
+  for (const s of slows) { if (s.v > top.v) top = s; if (s.mixes) { n++; left *= 1 - s.v; } }
+  return n > 1 && 1 - left > top.v ? { ...top, v: 1 - left } : top;
+}
 const cleanse = f => { for (const k of [...HOLDS, 'hush', 'slow', 'numb', 'blind']) delete f.fx[k]; f.slows = []; if (f.dash && f.dash.push) f.dash = null; };      // a pull goes on, though, but a push doesn't
 
-// Every hold and slow there is: stun, air, pin, root, hush, slow or blind. Returns whether it took.
+// Takes off every effect that isn't in `mine`, without its end(), and the slows. The shields too, unless 'shield' is in there.
+function dispel(f, mine = []) {
+  for (const k in f.fx) if (!mine.includes(k)) delete f.fx[k];
+  f.slows = [];
+  if (!mine.includes('shield')) f.shields = [];
+  refit(f);
+}
+// For t seconds they can't do anything, and nothing reaches them, not even what's on them already. A cast that has begun goes on, and so does an attack that nothing can stop. pin comes first, so that they're free when end() happens.
+const stasis = (f, t, end) => { give(f, 'pin', t); give(f, 'ghost', t, 1).end = end; };
+
+// Every hold and slow there is: stun, air, pin, root, fear, hush, slow or blind. Returns whether it took.
 // hit: what it came with, so that gear can tell which cast it belongs to. hit.me: whose it is, for those who have a double. fades: a slow that wears off gradually.
 function control(g, f, name, t, v = 0, hit = {}, fades) {
   if (resists(g, f, name !== 'slow' && name !== 'hush' && name !== 'blind', hit.sure, hit.from || hit.me) || immune(f, name)) return false;
   if (name !== 'air' && name !== 'pin') t = shorter(f, t);
-  if (name === 'slow') f.slows.push({ t, v, fade: fades ? v / t : 0 });          // slows don't add up: the strongest counts while it lasts
-  else extend(f, name, t);
-  if (name === 'air' || name === 'stun' || name === 'pin') {                     // the others leave attacks and dashes alone, and none of them stops a cast that has begun
+  if (name === 'slow') {                                                         // slows don't add up: the strongest counts while it lasts
+    const mixes = hit.s && hit.s.mixes ? hit.s.name : '';
+    if (mixes) f.slows = f.slows.filter(s => s.mixes !== mixes);
+    f.slows.push({ t, v, fade: fades ? v / t : 0, mixes });
+  } else extend(f, name, t);
+  if (name === 'fear') f.fx.fear.from = hit.from || hit.me || f.foe;
+  if (name === 'air' || name === 'stun' || name === 'pin' || name === 'fear') {  // the others leave attacks and dashes alone, and none of them stops a cast that has begun
     if (name === 'air' || (f.dash && f.dash.frail)) halt(f);
     if (!steady(f)) f.windup = null;
   }
@@ -524,9 +546,22 @@ function through(f, { c, fx }, { type, crit }) {
   return 100 / (100 + Math.max(0, f.c.armor * (1 - amount(f, 'shred')) * (1 - c.pierce) * (1 - c.pen) - skip - c.lethality));
 }
 
+const NOBODY = { side: -1, key: '', hp: 0, max: 1 };       // that's who wins a draw
+// Somebody's health is at 0, because of `me`. This is the only place where a fight ends, unless the kit says no: fatal(g, me, foe, hit) has given them health again if it's true. Returns whether it's over.
+function fall(g, f, me, hit) {
+  if (f.c.fatal && f.c.fatal(g, f, me, hit)) return false;
+  g.winner = me.fx.zombie ? NOBODY : me.real || me;
+  if (me.fx.zombie) Object.assign(me, { hp: 0, cast: null, windup: null, dash: null });
+  g.endT = g.t;
+  f.cast = f.windup = f.dash = null;
+  if (f.twin) fade(g, f.twin);
+  tell(me, 'kill', g, f);
+  return true;
+}
+
 function hurt(g, f, me, dmg, hit) {                        // returns whether it got through
   const burn = hit.how === 'burn';
-  if (g.winner || f.hp <= 0 || (f.fx.ghost && !hit.sure && !lets(f.fx.ghost, hit.from || me)) || f.fx.parry) return false;
+  if (g.winner || f.hp <= 0 || (f.fx.ghost && (!hit.sure || f.fx.ghost.v) && !lets(f.fx.ghost, hit.from || me)) || f.fx.parry) return false;
   if (hit.lit) tell(me, 'energized', g, f, hit);
   tell(me, 'before', g, f, hit);
   if (g.winner) return false;                              // that was already enough
@@ -552,8 +587,7 @@ function hurt(g, f, me, dmg, hit) {                        // returns whether it
   if (!burn) f.flash = .1;
   say(g, f, Math.round(hit.dmg), burn ? '#ff9a8a' : left ? '#fff' : '#93a4b8', burn ? 12 : hit.dmg >= 120 ? 24 : 16);
   if (!f.hp && f.real) fade(g, f);
-  else if (!f.hp) { g.winner = me.real || me; g.endT = g.t; f.cast = f.windup = f.dash = null; if (f.twin) fade(g, f.twin); tell(me, 'kill', g, f); }
-  else {
+  else if (f.hp || !fall(g, f, me, hit)) {
     const back = hit.dmg * (me.c.vamp + (hit.steal ?? hit.basic ? me.c.steal : 0));
     if (back) heal(g, me, back, 0);
     tell(me, 'dealt', g, f, hit);
@@ -585,7 +619,7 @@ function graze(g, f, me) {
 
 // power makes heals stronger, but not life steal. Regeneration isn't touched by anything.
 const regain = (g, f, n) => { if (!g.winner) f.hp = Math.min(f.max, f.hp + n); };
-const healing = (g, f, n, power = f.c.power) => Math.min(n * (1 + power) * (1 + total(f, 'mend', g)) * (1 + (f.c.mend ? f.c.mend(f) : 0)), f.max - f.hp);      // what a heal of n really gives them
+const healing = (g, f, n, power) => Math.min(n * (1 + (power ?? f.c.power)) * (1 + total(f, 'mend', g)) * (1 + (f.c.mend ? f.c.mend(f, power === 0) : 0)), f.max - f.hp);      // what a heal of n really gives them
 function heal(g, f, n, power) {
   n = healing(g, f, n, power);
   if (n > 0 && !g.winner) { f.hp += n; if (n >= 1) say(g, f, '+' + Math.round(n), '#7fe08f', 14); }
@@ -641,13 +675,15 @@ function dodge(g, f, me, hit) {
 // A dash can also have   end(): when it's over     stop(): when something stopped it instead     hit(foe), r: it ends when their edge is that close, and this happens to them
 // by: the cast it's from     to: someone or a place it follows, so that it gets there in time     gap: how far from the middle of that it ends
 // frail: a stun ends it, too     firm: they can't be knocked up or pulled meanwhile     open: they use skills during it, so the bots go on thinking
-// loose: items work during it, also those that take a moment     shut: neither items nor skills do     push: they're being pushed, see shove()
+// ahead: what they run into somebody with is a circle that far in front of them, see nose()
+// loose: items work during it, also those that take a moment     shut: neither items nor skills do     push: they're being pushed, see shove()     high: it takes them up in the air, for the ui block
 // past, on both: whom of two it has hit already, see onward()
+// steer: they can turn during it, that's up to the kit's tick. It goes by their order, or by `at`, a place: the page keeps that at the cursor
 // pace: always this fast, so it takes as long as it needs to get to `to`, wherever that goes
 // bumps: terrain that somebody has made is in its way, as it is for whoever walks. Any other dash crosses it. Whoever ends on it is put beside it
 const dash = (f, a, speed, T, extra) => { f.dash = { vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, t: T, T, ...extra }; };
 // For a hit(foe, way) after which the dash `way` goes on: what the rest of it needs to hit their double as well, if there is one
-const onward = (way, f) => f.twin && f.twin !== way.past && { by: way.by, r: way.r, hit: way.hit, past: f };
+const onward = (way, f) => f.twin && f.twin !== way.past && { by: way.by, r: way.r, ahead: way.ahead, hit: way.hit, past: f };
 // Every shot has all the fields that step() asks for, used or not: to look for one that's missing is slow. The same goes for lay()
 const shoot = (g, me, a, { from = me, ...o }) => {
   const s = { owner: me, to: me.foe, src: me.cast || { s: {} }, look: '', x: from.x, y: from.y, a, speed: 0, range: 0, life: o.range / o.speed, r: 0,
@@ -657,8 +693,9 @@ const shoot = (g, me, a, { from = me, ...o }) => {
 };
 // Does it touch them in this step?
 const meets = (s, f, vx, vy, dt) => f !== s.past && canTarget(f) && dist(s, f) < s.r + f.r && (f.x - s.x) * vx + (f.y - s.y) * vy <= (s.life - dt) * s.speed ** 2 && touches(s.owner, f);
-// Who of theirs does that dash run into?
-const runsInto = (f, { r, past }) => bodies(f.foe).find(o => o !== past && canTarget(o) && dist(f, o) < r + o.r && touches(f, o));
+// Who of theirs does that dash run into? nose: the middle of the circle that has to touch them
+const nose = (f, { vx, vy, ahead }) => { if (!ahead) return f; const k = ahead / Math.hypot(vx, vy); return { x: f.x + vx * k, y: f.y + vy * k }; };
+const runsInto = (f, d) => { const at = nose(f, d); return bodies(f.foe).find(o => o !== d.past && canTarget(o) && dist(at, o) < d.r + o.r && touches(f, o)); };
 const bolt = (g, me, c, look, hit) => shoot(g, me, c.a, { src: c, speed: c.s.speed, range: c.s.range, r: c.s.w, look, hit, onward: c.s.onward, through: c.s.through, ...(c.s.runs && { from: c, range: c.s.runs }) });
 // aim: 'spot' with `runs`: a line that starts there, up to `range` from me, and goes on for so much further, away from me. How long a shot takes to somebody who's d away
 const flightTime = ({ speed, runs, range }, d) => speed ? Math.max(0, d - (runs ? range : 0)) / speed : 0;
@@ -674,6 +711,7 @@ const toWall = ({ x, y, rocks }, a, r = 0) => {
 };
 // Where somebody would end up who's pushed so far in the direction a. way: how far they really go     stopped: a wall is in the way
 const pushed = ({ x, y, r, rocks }, a, far) => { const way = Math.max(0, Math.min(far, toWall({ x, y, rocks }, a, r))); return { x: x + Math.cos(a) * way, y: y + Math.sin(a) * way, r, way, stopped: way < far }; };
+const outward = (at, foe, me) => angle(dist(at, foe) > 1 ? at : me, foe);      // the way they fly if something throws them away from a place. Right in the middle of it that's away from me
 
 // ---- terrain that somebody makes: a thing with `solid`, see lay(). Fighter.rocks is the list of it, one for both ----
 // solid: how close a body gets to its middle, counted to its edge, as at the edges of the arena. League counts to a champion's feet, so it's 30 less than there
@@ -722,14 +760,15 @@ function detour(g, f, p) {
 //   by: the cast they're from     go(foe): happens to them if they're inside its shape s when the time is up, or with a path as soon as they cross that
 //   path: lines of points [ahead, to the right], as seen from there
 //   near: a trap. It goes off as soon as their middle is that close to it, and does nothing if nobody comes     arm: seconds until it can     veils: from then on it's
-//   veiled: the enemy neither sees it nor gets told about it
+//   veiled: the enemy neither sees it nor gets told about it     sees: whoever hides doesn't set it off
 //   beat: go() happens every so many seconds instead, for the first time in `next`, and not when its time is up     due(foe): when it gets bad for someone who stays in there, if that isn't just the next time
+//     or, without a beat, if it can go off before its time is up, see dueIn()
 //   on: somebody it has a hold of already, like a chain. It only goes off on them, and no den keeps it from them if its hits say `from` them
 //   to: a fighter or a place it goes to, or after, at so much `speed`     fly(dt): every step, it can change anything about itself
 //   solid: it's terrain, a circle that big. Nobody walks through it, see detour(), and whoever asks for a wall finds it. Dashes and shots cross it. raze() takes it away early
 const lay = (g, me, o) => {
   const it = { owner: me, look: '', x: 0, y: 0, a: 0, t: 0, T: o.t, by: null, s: o.by && o.by.s,
-    go: null, on: null, path: null, was: null, fly: null, to: null, beat: 0, next: 0, near: 0, arm: 0, veils: false, veiled: false, solid: 0, ...o };
+    go: null, on: null, path: null, was: null, fly: null, to: null, due: null, beat: 0, next: 0, near: 0, arm: 0, sees: false, veils: false, veiled: false, solid: 0, ...o };
   g.things.push(it);
   if (it.solid) me.rocks.push(it);
   return it;
@@ -737,7 +776,9 @@ const lay = (g, me, o) => {
 // A thing can also have   veiled: the enemy doesn't see it     hides, r, inner: whoever owns it is out of sight in there, in a circle with a hole or without one. Their tick asks for it. at: somewhere else than where they are
 const shelter = (g, f, at = f) => g.things.find(o => o.hides && o.owner === f && dist(o, at) < o.r && dist(o, at) >= (o.inner || 0));
 const later = (o, t, p = o.to) => { const d = dist(o, p), k = d > o.speed * t ? o.speed * t / d : 1; return { x: o.x + (p.x - o.x) * k, y: o.y + (p.y - o.y) * k }; };      // where that will be in t seconds
-// For bots: does something with a beat reach me if I'm at p in T seconds? If it's after me it comes closer until then.
+// For bots: in how many seconds do I have to be out of it?
+const dueIn = (o, me) => { const T = o.due ? o.due(me) : o.next; return o.beat ? T : Math.min(T, o.t); };
+// Does something with a beat reach me if I'm at p in T seconds? If it's after me it comes closer until then.
 function chases({ x, y, a, s, to, speed }, T, me) {
   const at = { x, y, speed }, goal = to && { x: to.x, y: to.y };
   return p => covers(s, goal ? later(at, T, to === me ? p : goal) : at, a, p);
@@ -945,6 +986,7 @@ function build(key, level = 9, order = SKILLS[key], plus) {
    skill.steady: an effect on me. While I have it, no stun, order or other skill stops an attack I've started     skill.sure: nor does it if they vanish or get away
    lasts and steady can also be functions (me) that say whether     skill.waits: does its cast have to wait for such an attack? If a kit doesn't say, only one without walk does
    skill.now(me): what the key does instead right now, if anything     skill.rank: 1 if it doesn't take a skill point
+     (.of: it belongs to the skill in that slot, whatever key it's on right now. So that one's rank counts, and that one's cooldown, which it starts, unless it's .again)
      (.again: usable during the cooldown   .mid: usable during a dash, or a function of me that says during which   .amid: usable during the cast of the skill in that slot, with true during any other)
    skill.moves: a dash or a blink, not possible with a root     skill.silent: works while silenced     skill.frees: works whatever holds them
    skill.shut: no item works during its cast     skill.open: bots go on thinking during its cast, see step in BRAINS
@@ -952,11 +994,15 @@ function build(key, level = 9, order = SKILLS[key], plus) {
    skill.onHit: the share of on-hit effects it sets off, which also makes it basic damage     skill.onAttack: sets off what happens on an attack too
    skill.spell: false if it isn't ability damage     skill.burns: it's damage over time. 'each' if every one of its hits counts for gear     skill.area: hits everyone in a place     skill.resets: the next attack can start at once
    skill.range, w, r, arc and more: the place it hits, see shapes     skill.runs: a line that starts somewhere else, see bolt()     skill.adds: what it adds to every attack or every few, for gear
-   skill.flees: gets its owner out of harm's way, the bots plan for it     skill.eager: pressed again too early it's remembered, too
+   skill.flees: gets its owner out of harm's way, the bots plan for it     skill.label: what its button says, if that isn't its name     skill.tint: the color its button lights up in     skill.whole: a skill of its own, so what one reads about the key is this     skill.opens: the skills that Q, W and E have after it. For the menus, and for whoever presses both a touch early
+   skill.delay: it hits so many seconds after its cast is over. Bots aim by it     skill.eager: pressed again too early it's remembered, too
+   skill.mixes: its slow multiplies with that of others that have this, see slowest(). It has only one on them at a time, a new one takes the old one's place
+   skill.finds: pressed that close to where they are it's meant for them: then it goes to where they are when it starts, even if the press came too early, and the cast has c.on. Of two it's the nearer one
+   skill.spares(me): while that's true a press waits, as one that came too early does, and the icon doesn't go gray. With `finds` only a press that's meant for somebody
    skill.put(me, p): where to aim it so that it catches someone who's at p, if not right there. For the bots and for a tap     skill.joins(me, p): what it hits if it's put there, if that isn't around the spot
    skill.quiet: doesn't count as using a skill     skill.late: an R that counts as used later, the kit says when with tell(me, 'ult', g)
    skill.hails: true if it's worth an attack more to Hail of Blades, false if it uses one up without starting them
-   skill.push: how far it pushes whoever it hits, straight away from me. The ui block shows where that ends
+   skill.push: how far it pushes whoever it hits, straight away from me, or with aim: 'spot' from the middle of that place, see outward(). The ui block shows where that ends     skill.slam: what else happens to them if a wall stops them
    skill.halts: its dash ends at an edge of the arena instead of going on along it. That's up to fire(), with pushed(); this only tells the ui block
    An R can be taken by Sylas, who gets it from this kit, made for him: with his level, ranks and stats, and with `thief`. What it needs besides the skill itself:
      brings: ['tick', ...]: hooks of the kit that belong to it, they run for him too     during: an effect on him, or a function: it's at work, so its passive part goes on, see knows()
@@ -970,11 +1016,13 @@ function build(key, level = 9, order = SKILLS[key], plus) {
      swing(g, me, foe) when an attack goes out -> { more, flat: damage that no critical strike multiplies, type: if it isn't physical, flies: how fast, 0 if it's there at once, then, crit: 1 if it's not up to chance, spell,
        pure: share of true damage, sure: it lands wherever they are, even: `then` happens even if they dodge },
      landed(g, me, foe, hit) when an attack or skill hits, dodged(g, me, foe, hit) when they dodged it, dealt(g, me, foe, hit) after any damage, that from gear too,
-     taken(g, me, foe, hit): the same for damage that I took, mend(me): share by which heals on me are stronger, less(g, me, foe, hit): share of a hit I don't take, far(me): how much further than usual my next attack reaches,
+     taken(g, me, foe, hit): the same for damage that I took, mend(me, stolen): share by which heals on me are stronger, stolen: it's life steal or omnivamp, less(g, me, foe, hit): share of a hit I don't take, far(me): how much further than usual my next attack reaches,
      leaps(me): how far I could leap with an attack right now, up to the edge of the enemy, or 0. The ui block draws it as a circle around me,
      loud(g, me): I pressed an item that gives away whoever hides,     impair(g, me, foe, name, t, hit): I held or slowed them, or anything else that goes through control(),
+     fatal(g, me, foe, hit): I have no health left. True if I go on, with some of it back, see fall()     rises(me): how much would that be right now? For the bots,
      again(g, me, foe, hit): what a second round of on-hit effects does
    A kit can also say: pierce, mpierce: share of armor and of magic resist they ignore     also: the Q, W and E of the other form, for the menus. The kit gets which form it is
+     recalls: true if every key has a press of its own that waits when it came too early, not just the last one, and they still do when another skill goes off. The oldest one that's possible is next
      marks(foe): dots under the enemy's health for what I've put on them, [how many, of how many, color] or nothing     pips(me): the same for what I have. All of them light up the weapon, unless there's a fourth one, true
      auras: rings around me while I have an effect, as in AURAS     brands: the same around the enemy, as in MARKS */
 const CHAMPS = {
@@ -1600,7 +1648,7 @@ function useItem(g, me, slot, x, y) {
   const it = me.items[slot];
   if (!it || !it.use || g.winner || g.t < 0) return false;
   if (!usable(me, it)) {
-    if (it.cd < .25) me.queued = { slot, x, y, t: .7 };   // a touch early, as with skills
+    if (it.cd < .25) me.queued = { slot, x, y, t: .7, old: me.c.recalls ? unpress(me.queued, 4 + slot) : null };       // a touch early, as with skills
     return false;
   }
   const { hold, walk } = it, rest = () => { it.cd = (it.rest || 0) * 100 / (100 + me.c.ih); };
@@ -1622,9 +1670,9 @@ const holds = (f, what) => typeof what === 'function' ? what(f) : f.fx[what];   
 const knows = me => { const s = me.c.skills[3]; return !!s.rank && (!me.c.loot || !!me.fx.held || !!(s.during && holds(me, s.during))); };
 // Does the R of this champion grow with ability power? If not, Sylas gets that for its attack damage ratios. args: what a kit gets
 const growing = {}, grows = (key, args) => growing[key] ??= [0, 1e3].map(ap => JSON.stringify(CHAMPS[key]({ ...args, ap }).skills[3])).reduce((a, b) => a !== b);
-const free = (f, i, cd = f.cd[i], cast = f.cast) => {
-  const s = form(f, i);
-  if (!f.c.skills[i].rank || (cd > 0 && !s.again) || (cast && (s.amid === true ? cast.i < 0 || cast.i === i : cast.i !== s.amid)) || (f.dash && (!(typeof s.mid === 'function' ? s.mid(f) : s.mid) || f.dash.shut))) return false;
+const free = (f, i, cd, cast = f.cast) => {
+  const s = form(f, i), of = s.of ?? i;
+  if (!f.c.skills[of].rank || ((cd ?? f.cd[of]) > 0 && !s.again) || (cast && (s.amid === true ? cast.i < 0 || cast.i === i : cast.i !== s.amid)) || (f.dash && (!(typeof s.mid === 'function' ? s.mid(f) : s.mid) || f.dash.shut))) return false;
   if ((helpless(f) || (f.fx.hush && !s.silent)) && !s.frees) return false;
   return (s.cost || 0) <= f.mp && !(s.heavy && f.fx.stuck) && !(s.moves && f.fx.root) && !(s.cast && (s.waits ?? !s.walk) && steady(f));      // with a cast time, it may have to wait for a steady attack
 };
@@ -1633,13 +1681,25 @@ const ready = (f, i) => { const { needs } = form(f, i); return free(f, i) && (!n
 // Can you tell where it's going before it's done casting? Only for a real charge-up, or when it marks its target.
 const telegraphed = s => s.cast >= .5 || s.aim === 'target';
 
-function tryCast(g, f, i, x, y) {
-  const s = form(f, i), { foe, face } = f;
+// Whom of theirs is a press at x, y meant for, if anybody? on: whom it was meant for when it came too early
+const found = (f, { finds }, x, y, on) => on && inSight(on) ? on : bodies(f.foe).filter(o => inSight(o) && dist(o, { x, y }) <= finds).sort((a, b) => dist(a, { x, y }) - dist(b, { x, y }))[0];
+const spared = (f, s, x, y, on) => !!s.spares && (!s.finds || !!found(f, s, x, y, on)) && s.spares(f);
+// f.queued is the last press that came too early. With kit.recalls the one before it is its `old`, and so on. unpress: all but that of one key, from 4 on they're items
+const unpress = (q, k) => q ? (q.slot >= 0 ? 4 + q.slot : q.i) === k ? unpress(q.old, k) : Object.assign(q, { old: unpress(q.old, k) }) : null;
+const oldest = (f, q) => q && (oldest(f, q.old) || ((q.slot >= 0 ? usable(f, f.items[q.slot]) : ready(f, q.i) && !spared(f, form(f, q.i), q.x, q.y, q.on)) ? q : null));
+
+function tryCast(g, f, i, x, y, q) {                       // q: the press that came too early, when it's tried again
+  const s = form(f, i), of = s.of ?? i, { face } = f, on = s.finds && found(f, s, x, y, q && q.on);
   if (g.winner || g.t < 0) return false;
-  if (!ready(f, i)) {
-    if (f.cd[i] < .25 || s.eager) f.queued = { i, x, y, t: .7 };        // pressed a touch early: remember it
+  const first = f.queued;
+  if (first && first.opens && first.opens[i] && !first.due) { first.then = { i, x, y, t: .7 }; return false; }       // that still has to open, and this is for what's in there
+  if (!ready(f, i) || spared(f, s, x, y, on)) {
+    if (q) return false;
+    if (f.cd[of] < .25 || s.eager) f.queued = { i, x, y, t: .7, on, old: f.c.recalls ? unpress(f.queued, i) : null, opens: f.mp >= s.cost && s.opens };       // pressed a touch early: remember it
     return false;
   }
+  if (on) { f.foe = on; ({ x, y } = on); }
+  const { foe } = f;
   if (s.aim === 'target') {
     if (!inSight(foe) && !barred(foe, f)) return false;
     if (dist(f, foe) > s.range || barred(foe, f)) { f.order = { type: 'cast', i }; return false; }   // walk into range first
@@ -1648,12 +1708,13 @@ function tryCast(g, f, i, x, y) {
   const a = s.aim === 'self' ? f.face : angle(f, { x, y });
   const far = clamp(Math.hypot(x - f.x, y - f.y), s.least || 0, s.range || 0);
   const outer = f.cast;
-  if (!outer) f.queued = null;
-  if (!s.again) f.cd[i] = f.c.skills[i].cd;       // not s.cd: haste is only in the kit's own skills, not in a version from now()
+  if (f.c.recalls) f.queued = unpress(f.queued, i); else if (!outer) f.queued = null;
+  if (!s.again) f.cd[of] = f.c.skills[of].cd;     // not s.cd: haste is only in the kit's own skills, not in a version from now()
   f.mp -= s.cost || 0;
   if (s.aim !== 'self' && (s.cast || s.moves || !f.windup)) { cancelAttack(f); f.face = a; }      // one without a cast time doesn't interrupt an attack
   const to = { x: f.x + Math.cos(a) * far, y: f.y + Math.sin(a) * far };
-  f.cast = { s, i, a, t: s.cast, foe, face, ...(s.aim === 'line' && !s.moves ? to : inArena(to.x, to.y, f.r)) };      // only a place has to be in the arena. A direction would turn with it
+  f.cast = { s, i: of, a, t: s.cast, foe, face, ...(s.aim === 'line' && !s.moves ? to : inArena(to.x, to.y, f.r)) };      // only a place has to be in the arena. A direction would turn with it
+  if (on) f.cast.on = on;
   if (!s.quiet) tell(f, 'cast', g, f.cast);
   if (i === 3 && !s.again && !s.late) tell(f, 'ult', g);
   if (s.begin) s.begin(g, f, f.cast);
@@ -1760,6 +1821,16 @@ function followOrder(g, f, dt) {
   f.y += Math.sin(f.face) * len;
 }
 
+// Somebody with `fear` walks as well, as if that were their order, unless something else keeps them from it. Returns whether they did
+function flee(g, f, d, dt) {
+  const { order, cast, fx: { stun, air, pin, fear } } = f, a = angle(fear.from, f);
+  if (f.real || d || f.dash || stun || air || pin || (cast && !cast.s.walk)) return false;      // a double never leaves its place
+  f.order = { type: 'move', ...inArena(f.x + Math.cos(a) * 500, f.y + Math.sin(a) * 500, f.r) };
+  followOrder(g, f, dt);
+  f.order = order;
+  return true;
+}
+
 function glide(g, f, d, dt) {                               // a dash, for one step
   if (d.pace && !beyond(g, f, d.to)) d.t = Math.max(0, dist(f, d.to) - (d.gap || 0)) / d.pace;      // it never gets to somebody out there, so then it's over when it would have been
   const left = Math.max(d.t, 1e-9), part = Math.min(left, dt);            // the last step is a shorter one
@@ -1786,7 +1857,7 @@ function updateFighter(g, f, dt) {
     else if (e.fade) e.v = e.fade * e.t;
   }
   if (f.slows.length) f.slows = f.slows.filter(s => { s.v -= s.fade * dt; return (s.t -= dt) > 0; });
-  if (f.slows.length) f.fx.slow = f.slows.reduce((a, b) => b.v > a.v ? b : a);
+  if (f.slows.length) f.fx.slow = slowest(f.slows);
   else if (f.fx.slow) delete f.fx.slow;
   if (f.shields.length) { for (const s of f.shields) { s.t -= dt; s.v -= s.fade * dt; } pool(f); }
   if (bleed && (bleed.tick -= dt) <= 0) { bleed.tick += bleed.beat; hurt(g, f, bleed.from, bleed.each * bleed.v, { how: 'burn', type: 'physical', sure: true }); }
@@ -1801,18 +1872,18 @@ function updateFighter(g, f, dt) {
   f.atkCd = Math.max(0, f.atkCd - dt);
   f.flash = Math.max(0, f.flash - dt);
   f.swing = Math.max(0, f.swing - dt);
-  if (f.queued && (!f.dash || f.dash.push) && (f.queued.t -= dt) <= 0) f.queued = null;      // a dash of my own doesn't count
+  if (f.queued && (!f.dash || f.dash.push || f.dash.steer) && (f.queued.t -= dt) <= 0) f.queued = null;      // a dash of my own doesn't count, unless it takes seconds
   if (f.c.tick) f.c.tick(g, f, dt);
   if (f.hid) { if (f.fx.stealth) f.unseen = (f.unseen || 0) + dt; else { f.unseen = 0; f.hid = false; tell(f, 'moved', g); } }      // for runes, coming out of it is like a dash
   if (f.gear.length && !g.winner) tend(g, f, dt);
 
-  const d = f.dash, q = f.queued;
+  const d = f.dash, q = f.queued && f.queued.old ? oldest(f, f.queued) : f.queued;
   if (f.foe.twin && !f.brain && !f.windup) nearer(f, f.foe.twin);
-  if (q && q.slot >= 0) { if (usable(f, f.items[q.slot])) { f.queued = null; useItem(g, f, q.slot, q.x, q.y); } }
-  else if (q && ready(f, q.i)) tryCast(g, f, q.i, q.x, q.y);
+  if (q && q.slot >= 0) { if (usable(f, f.items[q.slot])) { f.queued = f.c.recalls ? unpress(f.queued, 4 + q.slot) : null; useItem(g, f, q.slot, q.x, q.y); } }
+  else if (q && ready(f, q.i)) { q.due = true; tryCast(g, f, q.i, q.x, q.y, q); if (q.then) f.queued = q.then; }
   if (d) glide(g, f, d, dt);
   if (!d && !f.dash && !helpless(f) && (!f.cast || f.cast.s.walk)) followOrder(g, f, dt);
-  else if (steady(f)) windUp(g, f, dt);
+  else if (!(f.fx.fear && flee(g, f, d, dt)) && steady(f)) windUp(g, f, dt);
   if (f.cast && (f.cast.t -= dt) <= 0) finishCast(g, f);
   keepIn(f);
   if (f.rocks.length && (!f.dash || f.dash.bumps)) Object.assign(f, without(f.rocks, f));
@@ -1911,7 +1982,7 @@ function age(g, o, dt) {                                    // a thing, for one 
   if (o.to) Object.assign(o, later(o, dt));
   if (o.beat && (o.next -= dt) <= 1e-9) { o.next += o.beat; for (const f of caught(o.owner, o.s, o, o.a)) o.go(f); }
   if (o.near && o.arm > 0 && (o.arm -= dt) <= 0) o.veiled = o.veils;
-  const met = o.near && !(o.arm > 0) && all.find(f => hittable(f, o) && dist(o, f) < o.near);
+  const met = o.near && !(o.arm > 0) && all.find(f => hittable(f, o) && dist(o, f) < o.near && (!o.sees || canSee(f)));
   if ((o.t -= dt) > 0 && !met) return;
   g.things = g.things.filter(t => t !== o);
   if (o.solid) raze(g, o);
@@ -1993,14 +2064,14 @@ function threatsTo(g, me) {
     return { x: foe.x + foe.vx * k, y: foe.y + foe.vy * k };
   };
   for (const s of g.shots) if (s.owner === foe && !s.homing && !s.gear) moving(s.src, s.x, s.y, s.a, s.speed, s.r, 0, s.life, s.thin);
-  if (d && d.hit) moving(d.by, foe.x, foe.y, Math.atan2(d.vy, d.vx), Math.hypot(d.vx, d.vy), d.r, 0, d.t, 0, Infinity);      // whoever a dash touches at its end is hit, too
+  if (d && d.hit) { const { x, y } = nose(foe, d); moving(d.by, x, y, Math.atan2(d.vy, d.vx), Math.hypot(d.vx, d.vy), d.r, 0, d.t, 0, Infinity); }      // whoever a dash touches at its end is hit, too
   for (const f of bodies(foe)) for (const k in f.fx) if (canSee(f) && f.fx[k].r) {      // what goes off around them when its time is up. That's harder to miss
     const { t: T, r, by } = f.fx[k];
     add(by, (t, p) => Math.abs(t - T) < .03 && dist(p, f === foe ? then(T) : f) < r, Math.sqrt(lv.dodge));
   }
-  for (const o of g.things) if (o.owner === foe && o.beat) {
-    const T = o.due ? o.due(me) : o.next, end = Math.min(T, .9), k = T / end, hits = chases(o, T, me);      // further ahead than anyone looks, what counts is where I'd get to by then if I just walk on
-    if (T <= o.t) add(o, (t, p) => Math.abs(t - end) < .03 && hits(k > 1 ? room(me, me.x + (p.x - me.x) * k, me.y + (p.y - me.y) * k) : p), Math.sqrt(lv.dodge), o.by.s);
+  for (const o of g.things) if (o.owner === foe && (o.beat || o.due)) {
+    const T = dueIn(o, me), end = Math.min(T, .9), k = T / end, hits = chases(o, T, me);      // further ahead than anyone looks, what counts is where I'd get to by then if I just walk on
+    if (T <= o.t) add(o, (t, p) => (o.beat ? Math.abs(t - end) < .03 : t > end - .03) && hits(k > 1 ? room(me, me.x + (p.x - me.x) * k, me.y + (p.y - me.y) * k) : p), Math.sqrt(lv.dodge), o.by.s);
   } else if (o.owner === foe && o.go && !o.veiled) {
     const hits = o.path ? p => crosses(o, me, p) : o.near ? p => dist(o, p) < o.near : reaches(o.s, o, o.a);
     add(o, (t, p) => (o.path ? t < o.t : o.near ? t > (o.arm || 0) : Math.abs(t - o.t) < .03) && hits(p), Math.sqrt(lv.dodge), o.by.s);
@@ -2030,6 +2101,22 @@ function impact(me, threats, vx, vy) {
 // How far it is from p to the edge of the arena.
 const rim = p => Math.min(p.x, W - p.x, p.y, H - p.y);
 
+// Which of 16 ways leaves me furthest from somebody after a second, if he runs after me at this pace, but only in so many seconds? Along an edge is better than into it. Looking further ahead gets me caught more often
+function keepOff(me, { x, y, pace }, waits) {
+  const len = speedOf(me) / 4;
+  let best = null, top = -Infinity;
+  for (let i = 0; i < 16; i++) {
+    const vx = Math.cos(i * TAU / 16), vy = Math.sin(i * TAU / 16), he = { x, y };
+    let p = me;
+    for (let t = .25; t <= 1; t += .25) {
+      p = room(me, p.x + vx * len, p.y + vy * len);
+      if (t > waits) Object.assign(he, later({ ...he, speed: pace }, .25, p));
+    }
+    if (dist(he, p) > top) { top = dist(he, p); best = { vx: vx * 400, vy: vy * 400 }; }
+  }
+  return best;
+}
+
 // How good is standing at p? Right distance from the enemy, and not pinned to a wall.
 const rate = (p, spot, want) => -Math.abs(dist(p, spot) - want) - (want ? Math.max(0, 245 - rim(p)) : 0);
 
@@ -2058,7 +2145,7 @@ function recall(g, me) {
   if (g.t >= me.brain.look) {
     const fx = {};
     for (const k in foe.fx) fx[k] = { ...foe.fx[k] };
-    past.push({ t: g.t, f: foe, x: foe.x, y: foe.y, vx: foe.vx, vy: foe.vy, pace: speedOf(foe), hp: foe.hp, gone: !inSight(foe) && !barred(foe, me), barred: barred(foe, me), fx, hangs: !!foe.dash && !!foe.dash.hangs, sides: foe.trial > 0 ? foe.vitals.map(v => v.a) : [], zone: g.zones.length && g.zones.find(z => shuts(z, me)) });
+    past.push({ t: g.t, f: foe, x: foe.x, y: foe.y, vx: foe.vx, vy: foe.vy, pace: speedOf(foe), hp: foe.hp, gone: !inSight(foe) && !barred(foe, me) && !(amount(foe, 'ghost') && foe.fx.ghost.t < lv.react + .4), barred: barred(foe, me), fx, hangs: !!foe.dash && !!foe.dash.hangs, sides: foe.trial > 0 ? foe.vitals.map(v => v.a) : [], zone: g.zones.length && g.zones.find(z => shuts(z, me)) });
     me.brain.look = g.t + .03;
   }
   while (past.length > 1 && past[1].t <= g.t - lv.react) past.shift();
@@ -2077,6 +2164,7 @@ function think(g, me) {
   const b = me.brain, lv = b.lv, old = recall(g, me), late = g.t - old.t, vis = !old.gone;
   dealWith(me, old.f, old.t);
   if (vis) { b.last = old; b.ago = late; b.seek = null; }  // how they were when last seen, and how long before that moment
+  const back = amount(old, 'ghost') ? old.fx.ghost.t - late : 0;       // in how many seconds they're out of stasis. Shortly before that is the time to get next to them, and to cast what lands then
   if (vis || canSee(me.foe)) b.saw = g.t;                  // someone who just can't be touched isn't hidden
   const held = helpless(me), going = me.cast && me.cast.s.open;
   b.held = held ? b.held || g.t : 0;                       // since when. They notice that no sooner than anything else
@@ -2084,7 +2172,7 @@ function think(g, me) {
   if (held ? !me.c.skills.some((_, i) => form(me, i).frees && ready(me, i)) : (me.cast && !me.cast.s.walk && !going) || (me.dash && !me.dash.open)) return;
   b.next = g.t + rnd(.05, .11);
   b.zone = old.zone;
-  const { last, ago } = b, v = walked(last) && !HOLDS.some(h => last.fx[h]) ? 1 : 0;      // guess where they've got to since, but don't extrapolate a dash, a blink or a pull
+  const { last, ago } = b, v = walked(last) && !HOLDS.some(h => h !== 'fear' && last.fx[h]) ? 1 : 0;      // guess where they've got to since, but don't extrapolate a dash, a blink or a pull
   b.spot = { ...inArena(last.x + last.vx * v * ago, last.y + last.vy * v * ago, me.foe.r), vx: last.vx * v, vy: last.vy * v };
   const gone = g.t - b.saw;                                // for how long they've been hidden
   if (gone && dist(me, b.seek || b.spot) < (me.c.ranged ? 500 : me.r + me.foe.r + 20)) {                                  // nobody there: look around that place
@@ -2094,6 +2182,7 @@ function think(g, me) {
   if (b.seek) b.spot = b.seek;
 
   const foe = Object.assign(Object.create(me.foe), old, { x: b.spot.x, y: b.spot.y });
+  if (foe.c.rises) foe.hp += foe.c.rises(foe);             // what they'd get up with again has to be taken off them, too
   const threats = threatsTo(g, me), plan = BRAINS[me.key], spot = b.spot, { evade } = me.foe.fx;
   const wary = evade && g.t >= evade.by.notice;            // they dodge attacks and whatever counts as one, and get stronger by it
   b.blind = me.fx.blind ? b.blind || g.t : 0;              // since when
@@ -2101,12 +2190,12 @@ function think(g, me) {
   const safe = p => impact({ ...p, r: me.r }, threats, 0, 0) === Infinity;
   let edge = lv.edges && nook(me, me, old.sides);          // against Grand Challenge: one that covers a side she still needs
   if (edge && dist(me, edge) > 600) edge = null;           // too far, she'd be done before that
-  const lead = s => (s.cast + flightTime(s, k.d)) * lv.lead;               // seconds until a skill gets to them, as far as this AI thinks of it
+  const lead = s => (s.cast + (s.delay || 0) + flightTime(s, k.d)) * lv.lead;               // seconds until a skill gets to them, as far as this AI thinks of it
   const k = {
     g, me, foe, lv, safe, d: dist(me, spot), reach: reach(me), hp: me.hp / me.max, foeHp: foe.hp / foe.max,
     held: HOLDS.reduce((t, n) => foe.fx[n] ? Math.max(t, foe.fx[n].t - late) : t, 0),       // seconds they can't move for
     hard: threats.some(hits => hits.hard),
-    wary, ready: i => ready(me, i) && !(wary && (form(me, i).onHit || form(me, i).resets)) && !(dim && form(me, i).resets) && !(edge && dist(me, edge) < 50 && form(me, i).moves),      // no dash away from that edge
+    wary, ready: i => ready(me, i) && !(wary && (form(me, i).onHit || form(me, i).resets)) && !(dim && form(me, i).resets) && !(edge && dist(me, edge) < 50 && form(me, i).moves) && !(back > 0 && lead(form(me, i)) < back),      // no dash away from that edge
     kills: (i, dmg = me.c.skills[i].dmg) => foe.hp - amount(foe, 'doom') * foe.max <= dmg * through(me.foe, me, me.c.skills[i]),
     use: (i, p = spot) => tryCast(g, me, i, p.x, p.y),
     aim(i) {                                               // where to point skill i so it meets a moving target
@@ -2128,11 +2217,12 @@ function think(g, me) {
       return best;
     },
   };
-  const wanted = () => wary ? evade.r + foe.r + 20 : foe.hangs ? k.d : vis ? plan.spacing(k) : canSee(me.foe) ? me.c.ranged ? 850 : 310 : !me.c.ranged ? 0 : me.foe.c.leaps ? 950 : clamp(1850 - 150 * gone, 450, 950);      // they step sideways while someone is about to dive at them. If someone hides, they go and look. The ranged ones wait for 6s first, and always stay further away than Rengar leaps
-  if (!old.barred) press(g, me, k);                        // from out here nothing would reach them
+  const wanted = () => foe.fx.zombie ? 1500 : wary ? evade.r + foe.r + 20 : foe.hangs ? k.d : vis ? plan.spacing(k) : canSee(me.foe) ? me.c.ranged ? 850 : 310 : !me.c.ranged ? 0 : me.foe.c.leaps ? 950 : clamp(1850 - 150 * gone, 450, 950);      // they step sideways while someone is about to dive at them. If someone hides, they go and look. The ranged ones wait for 6s first, and always stay further away than Rengar leaps
+  if (!old.barred && !(back > 0)) press(g, me, k);         // from out here nothing would reach them
   if (held) return plan.cast(k);                           // only what works even then is ready
   if (going || me.fx.step) return plan.step && plan.step(k);
   if (me.dash) return plan.dash && plan.dash(k);
+  if (foe.fx.zombie) return shun(k, plan);
   const want = wanted();
 
   const soon = impact(me, threats, me.vx, me.vy);
@@ -2143,13 +2233,24 @@ function think(g, me) {
   }
   if (me.windup && !me.cast && !wary && !dim && !(steady(me) && me.c.skills.some(s => s.waits === false))) return;
   if (vis && !old.barred && (g.t >= b.castAt || k.held) && plan.cast(k)) { b.castAt = g.t + lv.pace * rnd(.7, 1.4); return; }
-  if (gone > 1 && g.t >= b.castAt && !me.cast && guess(k, plan.guess)) { b.castAt = g.t + lv.pace * rnd(.7, 1.4); return; }
+  if (gone > 1 && g.t >= b.castAt && !me.cast && (typeof plan.guess === 'function' ? plan.guess(k) : guess(k, plan.guess))) { b.castAt = g.t + lv.pace * rnd(.7, 1.4); return; }
   const hits = !me.cast && !dim && !old.barred && k.d <= k.reach && me.atkCd <= .03, at = edge && !hits ? edge : vis && (me.cast || !wary) && plan.footwork && plan.footwork(k);
   if (at) me.order = { type: 'move', ...at };
   else if (me.cast) walk(me, steer(g, me, want, threats));
-  else if (vis && !wary && !dim && (!want || hits)) me.order = { type: 'attack' };
+  else if (vis && !wary && !dim && !(back > 0) && (!want || hits)) me.order = { type: 'attack' };
   else walk(me, steer(g, me, want, threats));
   if (dim && me.order.type === 'move' && dist(me, me.order) < 20) me.order = { type: 'hold' };       // standing idle they'd attack by themselves
+}
+
+// What a bot does about somebody who's dead and fights on: run, and hit him only from where he can't hit back. Skills that carry me are for getting away
+function shun(k, plan) {
+  const { g, me, foe } = k, his = reach(me.foe), gap = k.d - his, calm = t => gap > foe.pace * t + 60, gone = amount(foe, 'ghost');
+  const away = [0, 1, 2, 3].find(i => { const s = form(me, i); return s.flees && s.free && s.aim !== 'target' && ready(me, i); });
+  if (gap < 120 && !gone && !me.cast && away !== undefined && k.use(away, k.hop(away))) return;
+  if (!gone && g.t >= me.brain.castAt && plan.cast && plan.cast({ ...k, ready: i => { const s = form(me, i); return k.ready(i) && !s.moves && (calm(s.cast) || gap < 0); } })) { me.brain.castAt = g.t + k.lv.pace * rnd(.7, 1.4); return; }
+  if (me.windup) return;
+  if (!gone && k.d <= k.reach && me.atkCd <= .03 && !me.cast && calm(windupOf(me))) me.order = { type: 'attack' };
+  else walk(me, keepOff(me, { ...me.brain.spot, pace: foe.pace }, gone ? foe.fx.ghost.t : k.held));
 }
 
 const walk = (me, way) => { me.order = { type: 'move', ...inArena(me.x + way.vx * .5, me.y + way.vy * .5, me.r) }; };
@@ -2374,7 +2475,7 @@ function bite(f, n, foe) {
   const { c } = f;
   if (!n) return c.ad * (1 + c.crit * (c.crits - 1)) * through(foe, f, PLAIN);
   const s = form(f, n - 1);
-  return c.skills[n - 1].rank ? (s.power ? s.power(f, foe) : s.dmg || 0) * through(foe, f, s) : 0;
+  return c.skills[s.of ?? n - 1].rank ? (s.power ? s.power(f, foe) : s.dmg || 0) * through(foe, f, s) : 0;
 }
 
 // The effects in a list, as numbers. In the list of a champion's own there may be plain numbers of the fighter, too.
@@ -2409,8 +2510,8 @@ function look(g, f, S, { live, rows }, hide) {
   button(hand, 0, f.atkCd <= 0 && !cast && !fx.unarmed && !helpless(f), f.atkCd, S.reach, 1, 1 / quick, 0, c.windup / quick, false, w);
   S.rows[0] = rows[0].get(c.ranged ? 'ranged' : 'melee') ?? 0;
   for (let i = 0; i < 4; i++) {
-    const usual = c.skills[i], s = form(f, i), cd = hidden && f.cast.i === i ? 0 : f.cd[i], names = rows[i + 1];
-    button(hand, i + 1, free(f, i, cd, cast), cd, span(s), usual.rank / 5, usual.cd, (s.cost || 0) / (f.mp + 1), s.cast, s !== usual, cast && cast.i === i);
+    const usual = c.skills[i], s = form(f, i), of = s.of ?? i, { rank, cd: rest } = c.skills[of], cd = hidden && f.cast.i === of ? 0 : f.cd[of], names = rows[i + 1];
+    button(hand, i + 1, free(f, i, cd, cast), cd, span(s), rank / 5, rest, (s.cost || 0) / (f.mp + 1), s.cast, s !== usual, cast && cast.i === of);
     S.rows[i + 1] = names.get(s.name) ?? names.get(usual.name) ?? 0;
   }
   feel(f, own.body, S.body);
@@ -2448,13 +2549,13 @@ function watch(g, me, f, S) {
     const { r } = s.src.s, end = { x: s.x + Math.cos(s.a) * s.speed * s.life, y: s.y + Math.sin(s.a) * s.speed * s.life };
     if (s.over && r) blasts.push({ t: g.t + s.life, hits: p => dist(p, end) < r });          // bursts at the end of its way
   }
-  if (d && d.hit) flies(f.x, f.y, Math.atan2(d.vy, d.vx), Math.hypot(d.vx, d.vy), d.r, 0, d.t, false, Infinity);      // whoever a dash touches at its end is hit, too
+  if (d && d.hit) { const { x, y } = nose(f, d); flies(x, y, Math.atan2(d.vy, d.vx), Math.hypot(d.vx, d.vy), d.r, 0, d.t, false, Infinity); }      // whoever a dash touches at its end is hit, too
   for (const o of bodies(f)) for (const k in o.fx) { const { t, r } = o.fx[k]; if (r && canSee(o)) { const from = o === f ? then(t) : { x: o.x, y: o.y }; blasts.push({ t: g.t + t, hits: p => dist(p, from) < r }); } }
-  for (const o of g.things) if (o.owner === f && o.go) blasts.push(o.path ? { t: g.t + o.t, path: o } : { t: g.t + o.t, hits: reaches(o.s, o, o.a) });
+  for (const o of g.things) if (o.owner === f && o.go) blasts.push(o.path ? { t: g.t + o.t, path: o } : { t: g.t + (o.due && !o.beat ? dueIn(o, me) : o.t), hits: reaches(o.s, o, o.a) });
   if (!c || !telegraphed(c.s)) return;
   const spot = c.s.aim === 'spot';
   if (c.s.speed && c.s.aim !== 'target') return flies(f.x, f.y, c.a, c.s.speed, widest(c.s.w), c.t, (spot ? dist(f, c) : c.s.range) / c.s.speed);
-  blasts.push({ t: g.t + c.t, hits: c.s.aim === 'target' ? () => true : reaches(c.s, spot ? { x: c.x, y: c.y, r: f.r } : then(c.t), c.a) });
+  blasts.push({ t: g.t + c.t + (c.s.delay || 0), hits: c.s.aim === 'target' ? () => true : reaches(c.s, spot ? { x: c.x, y: c.y, r: f.r } : then(c.t), c.a) });
 }
 
 // Which of the 16 headings are dangerous, and standing still? 0 is safe for .8s, up to 1 for about to be hit.
@@ -2644,7 +2745,7 @@ function observe(g, me, X, o) {
 // Is there nothing it could change for the next moment, because it's stunned or in the middle of something?
 const busy = me => {
   const { cast: c, dash: d, fx, brain: b } = me, held = t => t > TICK;
-  if (!(['stun', 'air', 'pin'].some(k => fx[k] && held(fx[k].t)) || (c && !c.s.walk && !c.s.open && held(c.t)) || (d && !d.open && held(d.t)))) return false;
+  if (!(['stun', 'air', 'pin', 'fear'].some(k => fx[k] && held(fx[k].t)) || (c && !c.s.walk && !c.s.open && held(c.t)) || (d && !d.open && held(d.t)))) return false;
   for (let n = 0; n < b.size; n++) if (b.list[n].n && b.list[n].can) return false;
   return true;
 };
@@ -2656,7 +2757,7 @@ function aimPoint(me, s, n, { f, spot: P, u }) {
   if (n >= SPOTS) { const a = me.brain.u + (n - SPOTS) * TAU / 16, far = s.range || 500; return { x: me.x + Math.cos(a) * far, y: me.y + Math.sin(a) * far }; }
   if (s.aims) { const all = s.aims(me, Object.assign(Object.create(f), P)); return all[n % all.length]; }
   if (s.stab) { const a = u + Math.PI + (n % 7 - 3) * TAU / 8, out = s.stab * (.4 + .25 * Math.floor(n / 7)); return { x: P.x + Math.cos(a) * out, y: P.y + Math.sin(a) * out }; }
-  const reach = Math.max(100, 340 * (s.cast + (s.speed ? dist(me, P) / s.speed : 0)));
+  const reach = Math.max(100, 340 * (s.cast + (s.delay || 0) + (s.speed ? dist(me, P) / s.speed : 0)));
   const side = (n % 7 - 3) / 3 * reach, out = (Math.floor(n / 7) - 1) * .6 * reach, p = { x: P.x + Math.cos(u) * out - Math.sin(u) * side, y: P.y + Math.sin(u) * out + Math.cos(u) * side };
   return s.put ? s.put(me, p) : p;
 }
@@ -3622,7 +3723,7 @@ champion('mordekaiser', {
               if (control(g, foe, 'air', T, 0, hit)) dash(foe, a, 0, T, { to: { x: foe.x + Math.cos(a) * way, y: foe.y + Math.sin(a) * way } });
             } });
           } },
-        { name: 'Realm of Death', cd: atR(120, 110, 100), cast: .5, early: true, aim: 'target', range: 650, slow: .75, time: 7, share: .1, edge: 1200, brings: ['tick'],
+        { name: 'Realm of Death', cd: atR(120, 110, 100), cast: .5, early: true, aim: 'target', range: 650, needs: ({ fx }) => !fx.zombie, slow: .75, time: 7, share: .1, edge: 1200, brings: ['tick'],
           desc: 'Slow them by {slow%} while you cast. Then for {time}s you steal {share%} of their max health, attack damage, ability power, attack speed, armor and magic resist, heal by that health, and neither of you can leave a circle of {edge} around you. Fails if nothing can hold them at that moment.',
           begin(g, me, c) { control(g, me.foe, 'slow', this.cast, this.slow, by(c)); },
           fire(g, me, c) {
@@ -5962,6 +6063,981 @@ champion('wukong', {
     escape: (k, soon) => soon < .5 && k.ready(1) && k.use(1, k.hop(1)),
   },
 });
+
+// Sion, patch 26.24. The numbers, their sources and what's in doubt: research\champs\sion.md
+// On him: smash: he's charging Q, v: how much of it he has     furnace: W's shield, until it goes off     onslaught: his R, from the press until he has landed, v: how much of its damage he has     grown: the health that W has collected
+//   zombie: he has died and fights on, v: for how many seconds if nothing heals him     surge: he runs faster in that time     On the ground: smash: where Q is going to hit, landing: where he comes down after a leap
+champion('sion', {
+  base: { hp: [655, 95], hp5: [9, .8], mp: [400, 52], mp5: [8, .6], armor: [36, 4.2], mr: [32, 2.05], ad: [68, 4], as: [.679, .013], speed: 345, range: 175, windup: .24909, feet: 26, body: 80 },
+  order: 'QWEQQRQWQ',
+  kit: ({ level, form: dead, ad, bonus, ap, atQ, atW, atE, atR, thief }) => {
+    const between = (from, to, k) => from + (to - from) * k, lift = (g, me, look) => { g.things = g.things.filter(o => o.owner !== me || o.look !== look); };
+    const collected = [0, 0, 24, 48, 96, 144, 192, 253, 315, 376];          // by level, the health that W gives a normal player who has it from the start
+
+    const surge = { name: 'Death Surge', rank: 1, fixed: true, cd: 100, cast: 0, aim: 'self', more: .67, fade: .08, beat: .264, time: 2.376,
+      desc: 'Run {more%} faster, less and less, for {time}s. Only once.',
+      fire(g, me) { me.cd = me.cd.map(() => this.cd); give(me, 'surge', this.time); } };
+    const glory = { name: 'Glory in Death', wait: 1.5, loss: level + 1, more: .7, beat: .264, most: 60, speed: 1.75, share: .1, surge: surge.more, stats: { form: 1, steal: 1, hp5: -1, limit: -1.253 },
+      desc: 'When you die you rise once more after {wait}s with full health that runs out faster and faster. You walk through people, attack {speed} times a second for {share%} of their max health more, and heal by what your attacks deal. Any key: run {surge%} faster, once. If they die as well, it\'s a draw.',
+      // How long he still lasts if nothing heals him
+      left({ hp, fx: { zombie: { n, next } } }) { const a = this.loss * this.more / 2, b = this.loss * (1 + this.more * n) - a; return next + this.beat * (Math.ceil((Math.sqrt(b * b + 4 * a * hp) - b) / 2 / a - 1e-9) - 1); } };
+
+    const LEAN = Math.tan(8 * TAU / 360);                  // his Q is a cone that begins far behind him
+    const smash = { name: 'Decimating Smash', cd: atQ(10, 9, 8, 7, 6), cost: 45, cast: 2, open: true, aim: 'line', area: true, ahead: -80, range: 750, w: [101, 218], tip: 800, far: [500, 500, 675, 762.5, 850], beat: .25, need: 1,
+      low: atQ(30, 45, 60, 75, 90) + atQ(.4, .5, .6, .7, .8) * ad, dmg: atQ(90, 155, 220, 285, 350) + atQ(1.2, 1.5, 1.8, 2.1, 2.4) * ad, slow: .5, time: .25, air: .5, high: 1, stun: 1.25, long: 2.25, lock: .25, rest: 2,
+      desc: 'Lift your axe for up to {cast}s, press again to let go: {low} damage in front of you, up to {dmg} the longer you wait, and it reaches further. After {need}s it also throws them up and stuns for {stun} to {long}s. If something holds or silences you, nothing happens.',
+      now: me => me.cast && me.cast.i === 0 && letGo,
+      beats: me => Math.round(8 * amount(me, 'smash')),
+      // What it hits with so many of the eight steps: whoever touches that cone, but their middle has to be that close to him
+      zone(me, n) { const far = this.far[Math.min(n, 4)], range = Math.min(this.range, far - me.foe.r); return { aim: 'line', ahead: this.ahead, range, w: [this.ahead, range].map(x => (this.tip + x) * LEAN), round: range < this.range, far }; },
+      joins(me, at, a) { return { s: this.zone(me, me.fx.smash ? this.beats(me) : 8), x: me.x, y: me.y, a }; },
+      power(me) { return between(this.low, this.dmg, me.fx.smash ? amount(me, 'smash') : .5); },
+      begin(g, me, c) {
+        give(me, 'smash', this.cast + .1).c = c;
+        lay(g, me, { look: 'smash', x: me.x, y: me.y, a: c.a, t: this.cast, by: c, beat: 9, next: 9, go() {}, fly() { this.x = me.x; this.y = me.y; }, due: () => Math.max(this.need - this.cast + c.t, Math.min(.5, c.t)) });      // before it can throw them up is the time to be gone
+      },
+      fire(g, me, c) {
+        const n = c.n ?? 8, k = (n - 4) / 4, s = this.zone(me, n), hits = caught(me, s, me, c.a).filter(f => dist(me, f) < s.far);
+        this.drop(g, me);
+        show(g, 'flash', .25, { x: me.x, y: me.y, a: c.a, s, side: me.side });
+        dash(me, 0, 0, this.lock);
+        for (const f of hits) {
+          const hit = by(c);
+          land(g, me, f, between(this.low, this.dmg, n / 8), hit);
+          if (k < 0) control(g, f, 'slow', this.time, this.slow, hit);
+          else if (control(g, f, 'air', between(this.air, this.high, k), 0, hit)) control(g, f, 'stun', between(this.stun, this.long, k), 0, hit);
+        }
+      },
+      drop(g, me) { delete me.fx.smash; lift(g, me, 'smash'); } };
+    const letGo = { ...smash, name: 'Let Go', again: true, amid: 0, open: false, quiet: true, cost: 0, cast: 0, aim: 'self', now: null, begin: null, fire(g, me) { const c = me.fx.smash.c; c.n = smash.beats(me); c.t = 0; } };
+
+    const furnace = { name: 'Soul Furnace', cd: atW(15, 14, 13, 12, 11), cost: atW(75, 80, 85, 90, 95), cast: 0, amid: true, mid: true, eager: true, lasts: 'furnace', aim: 'self', r: 525, area: true, type: 'magic', time: 6, wait: 3, kill: 4,
+      shield: atW(60, 75, 90, 105, 120) + .4 * ap, part: atW(.08, .1, .12, .14, .16), dmg: atW(40, 65, 90, 115, 140) + .4 * ap, share: .14,
+      desc: 'A shield of {shield} plus {part%} of your max health for {time}s. If it holds for {wait}s you can press again to blow it up, and it does so at the end: {dmg} plus {share%} of their max health as magic damage around you. Every last hit since you learned this gave you {kill} max health.',
+      now: me => me.fx.furnace && me.fx.furnace.t <= furnace.time - furnace.wait && burst,
+      power(me, foe) { return this.dmg + this.share * foe.max; },
+      fire(g, me, c) { shield(g, me, 'furnace', this.shield + this.part * me.max, this.time); Object.assign(give(me, 'furnace', this.time), { r: this.r, by: c, end: () => this.blow(g, me, c) }); },
+      left: me => me.shields.find(s => s.from === 'furnace'),
+      blow(g, me, c) {
+        const left = this.left(me);
+        delete me.fx.furnace;
+        if (!left) return;
+        left.v = 0; pool(me);
+        show(g, 'blast', .35, { x: me.x, y: me.y, r: this.r, side: me.side });
+        for (const f of caught(me, { r: this.r })) land(g, me, f, this.power(me, f), by(c));
+      } };
+    const burst = { ...furnace, name: 'Blow Up', again: true, quiet: true, eager: false, cost: 0, now: null, fire(g, me) { me.fx.furnace.end(); } };
+
+    const roar = { name: 'Roar of the Slayer', cd: atE(12, 11, 10, 9, 8), cost: atE(35, 40, 45, 50, 55), cast: .25, aim: 'line', range: 800, w: 80, speed: 1800, area: true, type: 'magic', dmg: atE(65, 100, 135, 170, 205) + .55 * ap,
+      slow: atE(.4, .45, .5, .55, .6), time: 2.5, shred: .25, keep: 4,
+      desc: 'A shock wave for {dmg} magic damage on the first enemy it meets. It slows them by {slow%} for {time}s and takes {shred%} of their armor for {keep}s.',
+      fire(g, me, c) { bolt(g, me, c, 'roar', f => { const hit = by(c); if (!land(g, me, f, this.dmg, hit)) return; control(g, f, 'slow', this.time, this.slow, hit); give(f, 'shred', this.keep, this.shred); }); } };
+
+    const onslaught = { name: 'Unstoppable Onslaught', cd: atR(140, 100, 60), cost: 100, cast: 0, aim: 'line', free: true, flees: true, moves: true, pulls: true, area: true, late: true, lasts: 'onslaught', brings: ['tick'], during: 'onslaught',
+      range: 2500, w: 100, wait: .05, more: 40, beat: .1, speed: 950, turn: 25 / 3 * TAU / 360, time: 8, jumps: .4, leap: 300, jump: .55, r: 500, near: 300, edge: true,
+      low: atR(150, 300, 450) + .4 * bonus, dmg: atR(450, 900, 1350) + 1.2 * bonus, full: 3, slow: atR(.4, .45, .5), last: 3, pull: .5, stun: .25, long: 1.75, crash: .5,
+      desc: 'Charge for up to {time}s, faster and faster, and steer. Nothing stops you. Touch an enemy or press again to leap, and you slam down: {low} damage, up to {dmg} after {full}s. It slows by {slow%}, and whoever is close is pulled in and stunned. An edge stuns only you.',
+      now: ({ fx: { onslaught: e } }) => e && !e.leaps && e.gone > .15 && (e.gone >= onslaught.jumps - 1e-9 ? jump : soon),      // pressed a bit too early is remembered, but not when it's pressed twice at once
+      joins(me, at, a) { return { s: { aim: 'line', range: pushed(me, a, W + H).way + me.r - me.foe.r, w: this.w }, x: me.x, y: me.y, a }; },
+      power(me) { return between(this.low, this.dmg, me.fx.onslaught ? amount(me, 'onslaught') : .3); },
+      fire(g, me, c) {
+        const s = this, to = inArena(c.x, c.y, me.r), e = give(me, 'onslaught', s.time + 1);
+        Object.assign(e, { shut: true, c, gone: 0, first: speedOf(me), a: dist(me, to) > 1 ? angle(me, to) : c.a, leaps: false });
+        give(me, 'immune', s.time + 1);
+        me.order = { type: dist(c, lastSeen(me.foe)) < me.foe.r ? 'attack' : 'idle' };       // aimed at them he turns after them, otherwise he runs straight on, unless told otherwise on the way
+        dash(me, e.a, 0, s.time, { by: c, r: s.w, open: true, firm: true, steer: true, at: null, hit() { e.met = true; }, end() { if (e.met || e.wall) s.slam(g, me, e); else jump.fire.call(s, g, me); } });
+      },
+      // One step of the run. Whoever stands closer to an edge than he can is caught in passing, so he doesn't steer into the edge for them
+      run(g, me, e, dt) {
+        const d = me.dash, { order: o } = me, goal = d.at || (o.type === 'attack' ? lastSeen(me.foe) : o.x !== undefined && o), to = goal && inArena(goal.x, goal.y, me.r), b = to && dist(me, to) > 1 ? angle(me, to) - e.a : 0, off = Math.atan2(Math.sin(b), Math.cos(b));
+        e.gone += dt;
+        e.v = clamp((e.gone - this.wait) / this.full, 0, 1);
+        if (d.at || Math.abs(off) < TAU / 4) e.a += clamp(off, -this.turn * dt, this.turn * dt);      // he doesn't turn round for a place he was sent to and has passed
+        const v = e.gone <= this.wait ? 0 : Math.min(this.speed, e.first + this.more * Math.floor((e.gone - this.wait) / this.beat + 1e-6)), way = toWall(me, e.a, me.r);
+        me.face = e.a; d.vx = Math.cos(e.a) * v; d.vy = Math.sin(e.a) * v;
+        if (v * dt >= way) { e.wall = true; d.t = Math.max(1e-9, way / v); }
+      },
+      slam(g, me, e) {
+        const { c } = e, k = e.v, all = caught(me, { r: this.r, edge: true });
+        delete me.fx.onslaught; delete me.fx.immune;
+        lift(g, me, 'landing');
+        for (const r of [this.r, this.near]) show(g, 'blast', .35, { x: me.x, y: me.y, r: r + me.foe.r, side: me.side });
+        if (e.wall) give(me, 'stun', this.crash);
+        after(g, e.wall ? 0 : all.length ? .1 : .65, () => tell(me, 'ult', g));
+        for (const f of all) {
+          const hit = by(c), near = dist(me, f) < this.near + f.r, gap = Math.max(0, dist(me, f) - me.c.feet - f.c.feet);
+          land(g, me, f, between(this.low, this.dmg, k), hit);
+          control(g, f, 'slow', this.last, this.slow, hit);
+          if (!e.wall && near && control(g, f, 'air', this.pull, 0, hit)) dash(f, angle(f, me), gap / this.pull, this.pull, { end: () => control(g, f, 'stun', between(this.stun, this.long, k), 0, hit) });
+        }
+      } };
+    const soon = { ...onslaught, eager: true, now: null };
+    const jump = { ...onslaught, name: 'Leap', again: true, quiet: true, mid: true, moves: false, cost: 0, aim: 'self', now: null,
+      fire(g, me) {
+        const s = this, e = me.fx.onslaught, to = inArena(me.x + Math.cos(e.a) * s.leap, me.y + Math.sin(e.a) * s.leap, me.r);
+        e.leaps = true;
+        lay(g, me, { look: 'landing', ...to, t: s.jump, by: { ...e.c, s: { ...s, aim: 'self', w: 0 } }, go() {} });
+        dash(me, angle(me, to), dist(me, to) / s.jump, s.jump, { firm: true, high: true, end: () => onslaught.slam.call(s, g, me, e) });
+      } };
+
+    return {
+      name: 'Sion', color: dead ? '#77808a' : '#a4505c',
+      weapon: [['M4 14 38 14', 4], ['M30-6Q48-2 50 14 48 30 30 34 36 14 30-6Z', 2, '#c9d1da']],
+      tip: 'Giant who does not stay dead. Slow them, charge your axe, and run them down. When you die you get up once more: take them with you.',
+      passive: glory,
+      auras: [['furnace', '#ff8a5c', 5], ['zombie', '#b9ff8a', 3]],
+      bar: ({ fx: { smash: q, onslaught: r } }) => q ? [q.v, 1, '#ffd98a', .5] : r && [r.v, 1, '#ffd98a'],
+      setup(me) { const learned = me.c.points.indexOf('W') + 1, hp = learned && collected[level] - collected[learned]; if (hp) lend(me, 'grown', Infinity, { hp }); },
+      tick(g, me, dt) {
+        const { smash: q, furnace: w, onslaught: r, zombie: z, surge: s, hush, fear, charm, taunt } = me.fx;
+        if (r && !r.leaps && me.dash) me.c.skills[3].run(g, me, r, dt);
+        if (thief) return;
+        if (q) {
+          const { c } = q;
+          if (helpless(me) || hush || fear || charm || taunt) { me.cast = null; smash.drop(g, me); me.cd[0] = smash.rest; } else if (c.n === undefined) q.v = Math.min(8, Math.floor((smash.cast - c.t) / smash.beat + 1e-6)) / 8;
+        }
+        if (w && !furnace.left(me)) delete me.fx.furnace;
+        if (s) { const n = Math.floor((surge.time - s.t) / surge.beat + 1e-6); if (n > 0) give(me, 'haste', Math.min(s.t, .1), surge.more - surge.fade * (n - 1)); }
+        if (!z || !z.next) return;
+        extend(me, 'drift', .1);
+        if ((z.next -= dt) <= 1e-9) { me.hp = Math.max(0, me.hp - glory.loss * (1 + glory.more * z.n)); if (++z.n * glory.beat > glory.most) me.hp = 0; z.next += glory.beat; }
+        if (me.hp) z.v = glory.left(me); else fall(g, me, me.foe, {});
+      },
+      // His first death. What he takes along from now on makes it a draw
+      fatal(g, me, foe) {
+        const { smash: q, furnace: w, onslaught: r, zombie } = me.fx, ult = me.c.skills[3], killer = foe.real || foe;
+        if (zombie) return false;
+        lend(me, 'zombie', Infinity, glory.stats);
+        if (q) smash.drop(g, me);
+        if (r) ult.slam(g, me, r);
+        if (w) w.end();
+        if (g.winner) return true;
+        Object.assign(me, { cast: null, windup: null, dash: null, queued: null, cd: [0, 0, 0, 0], atkCd: 0, mp: 0 });
+        dispel(me, ['grown', 'zombie']);
+        me.hp = me.max;
+        Object.assign(me.fx.zombie, { n: 0, next: 0 });
+        stasis(me, glory.wait, () => { me.fx.zombie.next = glory.beat; });
+        after(g, 0, () => dispel(me, ['grown', 'zombie', 'pin', 'ghost']));      // once the hit is through: what it does besides its damage, like bleeding, only comes now
+        g.zones = g.zones.filter(z => z.foe !== me);       // no circle holds the dead
+        tell(killer, 'kill', g, me);
+        return true;
+      },
+      mend: (me, stolen) => me.fx.zombie && !stolen ? -1 : 0,
+      landed(g, me, foe, hit) { if (hit.share) this.again(g, me, foe); },
+      again(g, me, foe) { if (me.fx.zombie) hurt(g, foe, me, foe.max * glory.share, { how: 'proc', type: 'physical' }); },
+      ...dead && { as: 4 },                                // so his attacks are always as fast as the limit allows, whatever slows them
+      skills: dead ? [0, 1, 2, 3].map(() => ({ ...surge })) : [smash, furnace, roar, onslaught],
+    };
+  },
+  brain: {
+    guess: [2],
+    spacing: () => 0,
+    cast: k => {
+      const { me, foe } = k, { zombie, furnace } = me.fx, [q, w, e, r] = me.c.skills, calm = me.atkCd > .4 || k.d > k.reach;      // no attack is about to begin
+      const smash = () => { const { spot } = me.brain, t = k.lv.react + .1, err = k.d * k.lv.err; return k.use(0, inArena(spot.x + spot.vx * t + rnd(-err, err), spot.y + spot.vy * t + rnd(-err, err), me.r)); };       // k.aim() would lead by the two seconds that it takes at most
+      if (zombie) return k.ready(0) && k.d > k.reach + 60 && k.use(0);
+      if (k.ready(1) && (furnace ? k.d < w.r - 40 : k.d < 1000)) return k.use(1);          // long before they hit him, so that there's something left after 3s
+      if (k.ready(3) && k.d > 330 && k.d < 1300) return k.use(3, k.aim(3));
+      if (k.ready(0) && k.held > .5 && k.d < q.far[1]) return smash();
+      if (k.ready(2) && k.far(2) < e.range * .95 && calm) return k.use(2, k.aim(2));
+      if (k.ready(0) && k.d < q.far[1] - 40 && calm) return smash();
+    },
+    escape: k => k.ready(1) && !k.me.fx.furnace && k.use(1),
+    // Charging Q: let go before they're out of it or something stops him, or if they won't be in it any more
+    step: k => {
+      const { me, foe, lv: { react } } = k, { spot } = me.brain, [q] = me.c.skills, n = q.beats(me), inside = (t, n) => covers(q.zone(me, n), me, me.cast.a, { x: spot.x + spot.vx * t, y: spot.y + spot.vy * t, r: foe.r });
+      if (k.ready(1) && (!me.fx.furnace || k.d < me.c.skills[1].r - 40)) k.use(1);
+      return k.ready(0) && (inside(react, n) ? !inside(react + .1, n) || k.hard || k.kills(0, q.power(me)) : !inside(react + .3, 8)) && k.use(0);       // he sees them where they were a moment ago
+    },
+    // Running: straight at them, and a leap if they get out of the way
+    dash: k => {
+      const { me } = k, { spot } = me.brain, e = me.fx.onslaught, r = me.c.skills[3];
+      if (!e || e.leaps) return;
+      const v = Math.max(100, Math.hypot(me.vx, me.vy)), cos = Math.cos(e.a), sin = Math.sin(e.a), at = t => ({ x: spot.x + spot.vx * t, y: spot.y + spot.vy * t }), ahead = p => (p.x - me.x) * cos + (p.y - me.y) * sin;
+      const meet = at(clamp(ahead(spot) / v, 0, 1)), off = Math.abs((meet.y - me.y) * cos - (meet.x - me.x) * sin), land = { x: me.x + cos * r.leap, y: me.y + sin * r.leap };
+      me.order = { type: 'move', ...meet };
+      return k.ready(3) && (ahead(spot) < 0 || toWall(me, e.a, me.r) < v * .15 || (off > r.w + me.foe.r - 20 && dist(land, at(r.jump)) < r.near)) && k.use(3);
+    },
+    thief: { cast: k => k.ready(3) && k.d > 330 && k.d < 1000 && k.use(3, k.aim(3)) },
+  },
+  looks: {
+    roar(ctx, o) { ctx.rotate(o.a); ctx.lineWidth = 12; for (const [x, k] of [[0, 1], [-34, .8], [-64, .55]]) { ctx.globalAlpha = k; ctx.beginPath(); ctx.arc(x - o.r * .45, 0, o.r * 1.41, -.785 * k, .785 * k); ctx.stroke(); } },
+    // As far as it can reach in the end. What it hits by now is drawn by the cast
+    smash(ctx, o) { ctx.rotate(o.a); ctx.globalAlpha = .5; ctx.lineWidth = 3; ctx.setLineDash([22, 16]); ctx.beginPath(); for (const p of outline(o.s)[0]) ctx.lineTo(...p); ctx.closePath(); ctx.stroke(); },
+    landing(ctx, o) {
+      const { s, t, T, owner: { foe } } = o;
+      for (const [r, k] of [[s.r, .1], [s.near, .25]]) { ctx.beginPath(); ctx.arc(0, 0, r + foe.r, 0, TAU); ctx.globalAlpha = k * (2 - t / T); ctx.fill(); ctx.globalAlpha = .9; ctx.lineWidth = 4; ctx.stroke(); }
+    },
+  },
+});
+
+// Hwei, patch 26.24. The numbers, their sources and what's in doubt: research\champs\hwei.md
+// On him: disaster, serenity, torment: the book of Q, of W, of E is open     lights: Stirring Lights, v: how many are left     On them: signature: his mark
+champion('hwei', {
+  base: { hp: [580, 109], hp5: [5.5, .55], mp: [480, 30], mp5: [7.5, .75], armor: [21, 4.7], mr: [30, 1.3], ad: [54, 3.3], as: [.69, .025, .658], speed: 330, range: 550, windup: .18729, feet: 35, suits: 'magic' },
+  order: 'QEWQQRQEQ',
+  kit: ({ even, ap, atQ, atW, atE, atR, thief }) => {
+    const { cos, sin, min } = Math, MOODS = ['disaster', 'serenity', 'torment'], COLORS = ['#ff9a4d', '#4fd8c4', '#bd93ff'], open = ({ fx }) => MOODS.findIndex(k => fx[k]);
+    const cost = [atQ(80, 90, 100, 110, 120), atW(90, 95, 100, 105, 110), atE(50, 55, 60, 65, 70)], grief = atE(70, 110, 150, 190, 230) + .65 * ap;
+    // A painting has the rank and the cooldown of the book it's in, and closes it. start: what it does as soon as it's cast
+    const paint = (of, { start, ...s }) => ({ of, type: 'magic', whole: true, open: true, tint: COLORS[of], cost: cost[of], fire() {}, begin(g, me, c) { delete me.fx[MOODS[of]]; if (start) start.call(this, g, me, c); }, ...s });
+    const deep = 340, wing = turn => ({ aim: 'line', range: deep, w: deep / 2, both: true, a: TAU / 4 + turn }), wings = [wing(TAU / 18), wing(-TAU / 18)];
+    const jaws = { covers: (from, a, p) => wings.some(s => covers(s, from, a + s.a, p)), lines: wings.map(({ range, w, a }) => [[-range, -w], [range, -w], [range, w], [-range, w]].map(([x, y]) => [x * cos(a) - y * sin(a), x * sin(a) + y * cos(a)])) };
+
+    const PAINTINGS = [[
+      paint(0, { name: 'Devastating Fire', label: 'Fireball', cast: .25, aim: 'line', range: 900, w: 70, speed: 2000, r: 175, area: true, dmg: atQ(50, 80, 110, 140, 170) + .8 * ap, share: atQ(.03, .04, .05, .06, .07),
+        desc: 'A fireball that bursts on the first enemy it meets or at the end of its way: {dmg} magic damage plus {share%} of their maximum health.',
+        power(me, foe) { return this.dmg + this.share * foe.max; },
+        fire(g, me, c) {
+          const { r } = this, it = bolt(g, me, c, 'blaze', () => it.over());
+          it.over = () => { show(g, 'blast', .3, { x: it.x, y: it.y, r, side: me.side }); for (const f of caught(me, { r }, it)) land(g, me, f, this.power(me, f), by(c)); };
+        } }),
+      paint(0, { name: 'Severing Bolt', label: 'Lightning', cast: .5, delay: .5, aim: 'spot', range: 1900, r: 225, area: true, hits: 1, dmg: atQ(60, 85, 110, 135, 160) + .3 * ap, most: atQ(2, 2.375, 2.75, 3.125, 3.5),
+        desc: 'Lightning strikes a place up to {range} away, {hits}s after you press: {dmg} magic damage. If they\'re alone there or can\'t move, it\'s more the less health they have, up to {most} times as much.',
+        power(me, foe) { return this.dmg * (1 + (this.most - 1) * (1 - foe.hp / foe.max)); },
+        start(g, me, c) {
+          const it = lay(g, me, { look: 'thunder', x: c.x, y: c.y, t: this.hits, by: c, go: f => land(g, me, f, caught(me, this, it).length < 2 || helpless(f) || f.fx.root ? this.power(me, f) : this.dmg, by(c)) });
+          after(g, this.hits, () => show(g, 'blast', .35, { x: c.x, y: c.y, r: this.r, side: me.side }));
+        } }),
+      paint(0, { name: 'Molten Fissure', label: 'Lava path', cast: .35, delay: .05, aim: 'line', range: 1200, speed: 800, r: 225, area: true, mixes: true, hits: .6, gap: .2, count: 7, apart: 160, dmg: atQ(20, 35, 50, 65, 80) + .3 * ap,
+        time: 2.5, beat: .25, burn: atQ(5, 8.75, 12.5, 16.25, 20) + .06 * ap, slow: .35,
+        desc: 'After {hits}s {count} explosions run ahead, one every {gap}s: {dmg} magic damage, but only once. Each leaves lava for {time}s that burns for {burn} every {beat}s and slows by {slow%}.',
+        power() { return this.dmg + 4 * this.burn; },
+        // All seven circles as one outline
+        joins(me, p, a) { const { r, apart, count } = this, end = apart * count + r, half = Array.from({ length: 60 }, (_, n) => { const x = apart - r + (end - apart + r) * n / 59, near = clamp(Math.round(x / apart), 1, count) * apart; return [x, Math.sqrt(Math.max(0, r * r - (x - near) ** 2))]; });
+          return { s: { exact: true, lines: [[...half, ...half.map(([x, y]) => [x, -y]).reverse()]] }, x: me.x, y: me.y, a }; },
+        start(g, me, c) {
+          const { hits, gap, count, apart, r, dmg, time, beat, burn, slow, speed } = this, { a } = c, from = { x: me.x, y: me.y }, met = [], lava = [], ahead = n => ({ x: from.x + cos(a) * apart * n, y: from.y + sin(a) * apart * n });
+          const last = hits + gap * (count - 1), pool = { covers: (at, _, p) => lava.some(o => o.until > g.t && dist(o, p) < r) }, coals = { ...by(c), how: 'burn' };
+          let vents = Array.from({ length: count }, (_, n) => lay(g, me, { look: 'vent', ...ahead(n + 1), t: hits + gap * n, by: c, s: { r }, go(f) { if (!met.includes(f)) { met.push(f); land(g, me, f, dmg, by(c)); } } }));
+          vents.forEach(o => after(g, o.t, () => { if (vents.includes(o)) { lava.push({ x: o.x, y: o.y, until: g.t + time }); show(g, 'blast', .3, { x: o.x, y: o.y, r, side: me.side }); } }));
+          // However many of them lie on top of each other, they burn and slow like one
+          lay(g, me, { look: 'lava', ...ahead(1), a, t: last + time, by: c, s: pool, lava, beat, next: hits + beat, go(f) { land(g, me, f, burn, coals); control(g, f, 'slow', .3, slow, coals); } });
+          // The fire runs along the ground, so a Wind Wall stops what's still to come
+          after(g, hits - gap, () => shoot(g, me, a, { src: c, from, speed, range: apart * count, r: 30, gear: true, look: 'fuse', lob() {}, stop() { const gone = vents.filter(o => dist(o, from) > dist(this, from)); vents = vents.filter(o => !gone.includes(o)); g.things = g.things.filter(o => !gone.includes(o)); } }));
+        } }),
+    ], [
+      paint(1, { name: 'Fleeting Current', label: 'Speed path', cast: .25, walk: true, free: true, aim: 'line', range: 1200, w: 150, speed: 1700, time: atW(4, 4.5, 5, 5.5, 6), fast: atW(.3, .325, .35, .375, .4) + .0003 * ap, beat: .125, hold: .5,
+        desc: 'A current runs ahead of you and stays for {time}s. In it, and for {hold}s after, you\'re {fast%} faster and walk through people. You can walk while you paint it.',
+        start(g, me, c) {
+          const { range, w, speed, time, fast, beat, hold } = this, s = { aim: 'line', range: 1, w, exact: true, own: me.r };
+          lay(g, me, { look: 'current', x: me.x, y: me.y, a: c.a, t: range / speed + time, s, wait: beat, fly(dt) {
+            s.range = min(range, speed * (this.T - this.t));
+            if ((this.wait -= dt) > 1e-9) return;
+            this.wait += beat;
+            if (!covers(s, this, c.a, me)) return;
+            if (!(amount(me, 'haste') > fast)) give(me, 'haste', hold, fast);
+            give(me, 'drift', hold);
+          } });
+        } }),
+      paint(1, { name: 'Pool of Reflection', label: 'Shield pool', cast: .3, aim: 'spot', put: me => ({ x: me.x, y: me.y }), range: 650, r: 350, time: 3, most: atW(100, 140, 180, 220, 260) + .6 * ap, first: .5, step: 1 / 12, beat: .264, hold: .5,
+        desc: 'A pool that\'s there for {time}s. While you\'re in it you have a shield: {first%} of {most} at once, then it grows to all of it, and what was hit off grows back. It lasts {hold}s after you\'ve left.',
+        aims: me => Array.from({ length: 21 }, (_, n) => { const far = n ? n % 2 ? 160 : 320 : 0; return inArena(me.x + cos(n * TAU / 20) * far, me.y + sin(n * TAU / 20) * far, me.r); }),
+        start(g, me, c) {
+          const { r, most, first, step, beat, hold } = this;
+          let part = first, k = 1;                         // k: what makes his shields stronger
+          lay(g, me, { look: 'reflection', x: c.x, y: c.y, t: this.time, s: { r }, wait: 0, fly(dt) {
+            if ((this.wait -= dt) > 1e-9) return;
+            this.wait += beat;
+            if (dist(this, me) >= r) return;
+            const old = me.shields.find(o => o.from === 'reflection');
+            if (old) { old.v = min(most * k, old.v + most * step * k); old.t = hold; }
+            else { shield(g, me, 'reflection', most * part, hold); k = me.shields.find(o => o.from === 'reflection').v / most / part; part = step; }
+          } });
+        } }),
+      paint(1, { name: 'Stirring Lights', label: 'Stronger hits', cast: 0, aim: 'self', time: 9, count: 3, dmg: atW(20, 30, 40, 50, 60) + .15 * ap, mana: atW(45, 50, 55, 60, 65),
+        desc: 'For {time}s your next {count} skills or attacks that hit deal {dmg} magic damage more and give you {mana} mana each.',
+        fire(g, me, c) { give(me, 'lights', this.time, this.count).by = c; } }),
+    ], [
+      paint(2, { name: 'Grim Visage', label: 'Fear', cast: .25, aim: 'line', range: 1100, w: 70, speed: 1300, mixes: true, dmg: grief, fear: atE(1, 1.125, 1.25, 1.375, 1.5), slow: .7, most: .99, per: 38,
+        desc: 'A face that scares the first enemy it hits: {dmg} magic damage, it throws them out of a dash, and for {fear}s they run from you, slowed by {slow%}, and up to {most%} the further away they were.',
+        fire(g, me, c) {
+          bolt(g, me, c, 'visage', f => {
+            const hit = by(c), slow = min(this.most, this.slow + .01 * dist(me, f) / this.per);
+            land(g, me, f, this.dmg, hit);
+            if (!control(g, f, 'fear', this.fear, 0, hit)) return;
+            halt(f);
+            control(g, f, 'slow', this.fear, slow, hit);
+          });
+        } }),
+      paint(2, { name: 'Gaze of the Abyss', label: 'Root trap', cast: .25, delay: .65, aim: 'spot', range: 900, r: 350, speed: 1700, dmg: grief, time: 3, arm: .65, lock: .3, reach: 600, root: atE(1.2, 1.4, 1.6, 1.8, 2), shown: 2.5, thick: 30, chase: 1300, faster: 2100, top: 2100,
+        desc: 'An eye that watches for {time}s. As soon as it sees somebody within {r} it flies after them: {dmg} magic damage, they can\'t walk for {root}s, and you see them for {shown}s.',
+        fire(g, me, c) {
+          const s = this, { x, y } = c, spot = { x, y };
+          const leap = foe => { const it = shoot(g, me, angle(spot, foe), { src: c, from: spot, to: foe, speed: s.chase, range: 5000, r: s.thick, homing: true, look: 'gaze', fly(dt) { it.speed = min(s.top, it.speed + s.faster * dt); }, hit(f) {
+            const hit = by(c);
+            land(g, me, f, s.dmg, hit);
+            if (control(g, f, 'root', s.root, 0, hit)) give(f, 'revealed', s.shown);
+          } }); };
+          const watch = (t, arm) => t > 0 && lay(g, me, { look: 'gaze', x, y, t, by: c, near: s.r, arm, sees: true, go(foe) {
+            lay(g, me, { look: 'gaze', x, y, t: s.lock, prey: foe });
+            after(g, s.lock, () => inSight(foe) && dist(spot, foe) < s.reach ? leap(foe) : watch(this.t - s.lock, 0));
+          } });
+          shoot(g, me, c.a, { src: c, speed: s.speed, range: dist(me, c), r: s.thick, gear: true, look: 'gaze', lob: () => watch(s.time, s.arm) });
+        } }),
+      paint(2, { name: 'Crushing Maw', label: 'Pull', cast: .35, delay: .25, aim: 'spot', range: 800, area: true, pulls: true, mixes: true, dmg: grief, hits: .6, pull: .25, slow: atE(.4, .475, .55, .625, .7), fade: 1.25,
+        desc: 'Jaws that snap shut {hits}s after you press: {dmg} magic damage to everyone in there. They\'re pulled to the middle and then slowed by {slow%}, which wears off within {fade}s.',
+        joins: (me, { x, y }, a) => ({ s: jaws, x, y, a }),
+        start(g, me, c) {
+          const { hits, dmg, pull, slow, fade } = this, it = lay(g, me, { look: 'maw', x: c.x, y: c.y, a: c.a, t: hits, by: c, s: jaws, go(f) {
+            const hit = by(c);
+            land(g, me, f, dmg, hit);
+            if (control(g, f, 'air', pull, 0, hit)) dash(f, angle(f, it), dist(f, it) / pull, pull);
+            after(g, pull, () => control(g, f, 'slow', fade, slow, hit, true));
+          } });
+          after(g, hits, () => show(g, 'flash', .3, { x: c.x, y: c.y, a: c.a, s: jaws, side: me.side }));
+        } }),
+    ]];
+    const brush = of => ({ name: 'Wash Brush', label: 'Back', of, cast: 0, aim: 'self', again: true, quiet: true, amid: true, mid: true, frees: true, whole: true, tint: '#eef2f6', desc: 'Close the book without painting anything. That costs nothing, and it works whatever holds you.', fire(g, me) { delete me.fx[MOODS[of]]; me.queued = null; } });
+    const brushes = [0, 1, 2].map(brush);
+    // Opening one isn't using a skill yet, and he only has to have the mana for it
+    const book = (of, name, label, desc, rest) => ({ name: 'Subject: ' + name, label, cd: rest, cost: cost[of], cast: 0, aim: 'self', type: 'magic', quiet: true, amid: true, mid: true, opens: PAINTINGS[of], desc: `${desc} R closes it again. You only pay for what you pick, and all three share this cooldown.`,
+      now: me => { const n = open(me); return n >= 0 && PAINTINGS[n][of]; },
+      power: (me, foe) => of === 1 ? 0 : PAINTINGS[of][0].power ? PAINTINGS[of][0].power(me, foe) : PAINTINGS[of][0].dmg,
+      fire(g, me) { me.cd[of] = 0; restore(me, this.cost); give(me, MOODS[of], Infinity); } });
+    return {
+      name: 'Hwei', color: '#6f7fd8', ranged: 2800,
+      weapon: [['M14 20 40-6', 3.5], [[43, -9, 4.5], 0, '#ff9a4d'], [[-20, -20, 3], 0, '#4fd8c4'], [[-27, -10, 3], 0, '#bd93ff']],
+      tip: 'A painter with ten skills. Q, W and E each open a book, then Q, W or E paints one of the three things in it.',
+      passive: { name: 'Signature of the Visionary', time: 4, wait: .85, r: 285, dmg: even(40, 285) + .35 * ap,
+        desc: 'A skill that hurts them leaves a mark for {time}s. The next one that does uses it up: {wait}s later it explodes where they stood, for {dmg} magic damage.' },
+      mood: open,                                          // which book is open, 0 to 2, or -1
+      auras: MOODS.map((k, n) => [k, COLORS[n], 4]),
+      brands: [['signature', '#ffe27a']],
+      pips: me => me.fx.lights && [me.fx.lights.v, 3, COLORS[1], true],
+      // A cast marks them or uses a mark up, once. An attack does so with one of his lights on it, and all three of those are like one cast
+      landed(g, me, foe, hit) {
+        const { wait, time, dmg, r } = this.passive, { cast } = hit, { lights } = me.fx;
+        let from = hit.s && cast;
+        if (lights && !cast.lit) {
+          cast.lit = true;
+          if (!--lights.v) delete me.fx.lights;
+          restore(me, lights.by.s.mana);
+          hurt(g, foe, me, lights.by.s.dmg, { how: 'proc', type: 'magic' });
+          from ||= lights.by;
+        }
+        if (!from || from.signed || !foe.hp) return;
+        from.signed = true;
+        if (!foe.fx.signature) return void give(foe, 'signature', time);
+        delete foe.fx.signature;
+        const c = { s: { name: 'Signature', type: 'magic', area: true, r: r + foe.r }, i: from.i }, { x, y } = foe;
+        lay(g, me, { look: 'signature', x, y, t: wait, by: c, go: f => hurt(g, f, me, dmg, by(c)) });
+        after(g, wait, () => show(g, 'blast', .3, { x, y, r: c.s.r, side: me.side }));
+      },
+      skills: [
+        book(0, 'Disaster', 'Disaster (damage)', 'Opens your book of ruin. Then pick: Q throws a fireball, W calls lightning from far away, E burns a path of lava.', atQ(10, 9, 8, 7, 6)),
+        book(1, 'Serenity', 'Serenity (help)', 'Opens your book of calm. Then pick: Q paints a path to run on, W a pool that shields you, E makes your next hits stronger.', atW(18, 17.5, 17, 16.5, 16)),
+        book(2, 'Torment', 'Torment (hold)', 'Opens your book of dread. Then pick: Q makes them run away, W lays a trap that roots them, E pulls them in.', atE(12, 11.5, 11, 10.5, 10)),
+        { name: 'Spiraling Despair', cd: atR(120, 100, 80), cost: 100, cast: .25, aim: 'line', range: 1340, w: 90, speed: 1400, type: 'magic', area: true, mixes: true, dmg: atR(200, 325, 450) + .8 * ap, time: 3, beat: .25, burn: atR(2.5, 5, 7.5) + .0125 * ap, slow: .1, burst: 500,
+          desc: 'Sticks to the first enemy it hits for {time}s. You see them, and every {beat}s it burns them for {burn} magic damage and slows them by {slow%} more. Then it bursts: {dmg} to everyone around them.' + (thief ? '' : ' With a book open this key closes it instead.'),
+          power() { return this.dmg + this.time / this.beat * this.burn; },
+          now: me => { const n = open(me); return n >= 0 && brushes[n]; },
+          fire(g, me, c) {
+            const { time, beat, burn, slow, burst, dmg } = this, ash = { ...by(c), how: 'burn' };
+            bolt(g, me, c, 'despair', foe => {
+              const s = { r: 0 }, been = new Map();
+              give(foe, 'revealed', time);
+              const it = lay(g, me, { look: 'spiral', x: foe.x, y: foe.y, t: time, by: c, s, beat, next: beat, due: f => f === foe ? Infinity : it.next,      // whoever carries it can't get out
+                fly() { it.x = foe.x; it.y = foe.y; s.r = burst * (1 - it.t / time); },
+                go(f) { const n = been.get(f) || 0; been.set(f, n + 1); land(g, me, f, burn, ash); control(g, f, 'slow', min(.3, Math.max(.01, it.t)), min(1, slow * (n + 1)), ash); } });
+              after(g, time, () => { show(g, 'blast', .4, { x: it.x, y: it.y, r: burst, side: me.side }); for (const f of caught(me, { r: burst }, it)) land(g, me, f, dmg, by(c)); });
+            });
+          } },
+      ] };
+  },
+  brain: {
+    // What he'd like to paint right now: [book, key, place]. Out of the open book if there's one, else out of any that's ready
+    want(k) {
+      const { me, foe } = k, { spot, lv } = me.brain, [fires] = me.c.skills, [ball, bolt] = fires.opens, n = me.c.mood(me), can = b => n < 0 ? k.ready(b) : n === b, { ranged } = foe.c, hits = s => s.power(me, foe);
+      const soon = t => inArena(spot.x + spot.vx * t * lv.lead, spot.y + spot.vy * t * lv.lead, me.r), next = dist(me, soon(.6));
+      if (can(2) && !(k.held > .5)) {
+        if (next < (ranged ? 800 : 480)) return [2, 0];
+        if (n === 2 && next < 1200) return next < 780 ? [2, 2, soon(.6)] : [2, 1];
+      }
+      if (can(0)) {                                        // lightning for who can't get away, or to finish somebody
+        if (next < 1900 && ((k.held > .8 && hits(bolt) > hits(ball) * 1.1) || (k.kills(0, hits(bolt)) && (next > 860 || !k.kills(0, hits(ball)))))) return [0, 1];
+        if (next < 860) return [0, 0];
+        if (next < 1250 && (n === 0 || !(ranged || k.held))) return [0, 2];      // lava in the way of who's coming
+        if (n === 0 && next < 1900) return [0, 1];
+      }
+      if (can(1)) {
+        if (!ranged && k.d < 420 && !k.held && k.hp < .5) return [1, 1, me];
+        if (k.d < 900 || n === 1) return [1, 2];
+      }
+    },
+    cast(k) {
+      const { me } = k, n = me.c.mood(me), it = this.want(k);
+      if (n < 0 && k.ready(3) && k.far(3) < 1100 && (k.held > .3 || k.d < 650)) return k.use(3, k.aim(3));
+      if (!it) return n >= 0 && k.ready(3) && [0, 1, 2].some(b => b !== n && me.cd[b] <= 0) && k.use(3);      // nothing in here is any good now
+      const [b, i, at] = it;
+      if (n >= 0) return k.use(i, at || k.aim(i));
+      k.use(b);                                            // it's open at once, and he paints with the next thought
+      return false;
+    },
+    // In the middle of a cast he opens the next one
+    step(k) { const it = k.me.c.mood(k.me) < 0 && this.want(k); if (it) k.use(it[0]); },
+    // Somebody hidden: lava covers the most ground
+    guess(k) { const n = k.me.c.mood(k.me); return n === 0 ? guess(k, [2, 0]) : n < 0 ? k.ready(0) && !k.use(0) : k.use(3); },
+    spacing: k => k.foe.c.ranged ? 660 : 760,
+    // Whoever has to come close comes after him. Where can he go for the next second so that they get the least near, without ending up in a corner?
+    footwork(k) {
+      const { me, foe } = k, { spot } = me.brain, fast = speedOf(me) * .2, theirs = (k.held ? 0 : speedOf(foe)) * .2;
+      if (k.d <= k.reach && me.atkCd <= .03) return;
+      if (k.d > (foe.c.ranged ? 560 : k.ready(0) ? 800 : 900)) return;      // for a fireball he comes a bit closer
+      let best = null, top = -Infinity;
+      for (let n = 0; n < 16; n++) {
+        const a = n * TAU / 16; let p = me, q = spot, near = Infinity;
+        for (let t = 0; t < 6; t++) {
+          p = room(me, p.x + Math.cos(a) * fast, p.y + Math.sin(a) * fast);
+          const h = angle(q, p), run = Math.min(theirs, Math.max(0, dist(p, q) - 130));
+          q = { x: q.x + Math.cos(h) * run, y: q.y + Math.sin(h) * run };
+          near = Math.min(near, dist(p, q));
+        }
+        const score = near + .5 * dist(p, q) - .7 * (Math.max(0, 330 - Math.min(p.x, W - p.x)) + Math.max(0, 330 - Math.min(p.y, H - p.y)));
+        if (score > top) { top = score; best = inArena(me.x + Math.cos(a) * 200, me.y + Math.sin(a) * 200, me.r); }
+      }
+      return best;
+    },
+  },
+  looks: {
+    blaze(c, { a, r }, g) { c.rotate(a); c.globalAlpha = .45; c.beginPath(); c.moveTo(-r * 2.6, r * .5 * Math.sin(g.t * 30)); c.quadraticCurveTo(-r * .6, r * 1.3, r * .2, r); c.lineTo(r * .2, -r); c.quadraticCurveTo(-r * .6, -r * 1.3, -r * 2.6, r * .5 * Math.sin(g.t * 30)); c.fill(); c.globalAlpha = 1; circle(c, 0, 0, r); c.fill(); c.fillStyle = '#ffd9a0'; circle(c, r * .2, 0, r * .55); c.fill(); },
+    thunder(c, { t, T, s: { r } }) {                       // full when it strikes
+      const k = 1 - t / T;
+      c.globalAlpha = .1; circle(c, 0, 0, r); c.fill(); c.globalAlpha = .35; circle(c, 0, 0, r * k); c.fill(); c.globalAlpha = .9; c.lineWidth = 6; circle(c, 0, 0, r); c.stroke();
+      c.globalAlpha = .4 + .6 * k; c.fillStyle = '#fff'; c.beginPath(); for (const [x, y] of [[18, -95], [-42, 12], [-6, 12], [-20, 95], [44, -22], [6, -22]]) c.lineTo(x, y); c.fill();
+    },
+    vent(c, { t, s: { r } }) { const k = clamp(1 - t / .6, 0, 1); c.globalAlpha = .06; circle(c, 0, 0, r); c.fill(); c.globalAlpha = .28; circle(c, 0, 0, r * k); c.fill(); c.globalAlpha = .5; c.lineWidth = 4; circle(c, 0, 0, r); c.stroke(); },
+    fuse(c) { c.globalAlpha = .9; circle(c, 0, 0, 24); c.fill(); c.fillStyle = '#ffd9a0'; circle(c, 0, 0, 13); c.fill(); },
+    lava(c, { x, y, lava, by: { s: { r } } }, g) {
+      const on = lava.filter(o => o.until > g.t);
+      for (const o of on) { c.globalAlpha = .13 * Math.min(1, (o.until - g.t) * 4); circle(c, o.x - x, o.y - y, r); c.fill(); }
+      c.fillStyle = '#ff9a4d'; for (const o of on) for (let n = 0; n < 7; n++) { const b = n * 2.4 + o.x, far = r * (.25 + .65 * ((n * .37 + o.y) % 1)), k = (g.t * 1.3 + n * .29) % 1; c.globalAlpha = .75 * Math.sin(k * Math.PI); circle(c, o.x - x + Math.cos(b) * far, o.y - y + Math.sin(b) * far, 7 + 10 * k); c.fill(); }
+    },
+    current(c, { a, t, s: { range, w } }, g) {
+      c.rotate(a); c.globalAlpha = .16 * Math.min(1, t * 3); c.fillRect(0, -w, range, 2 * w); c.globalAlpha = .7; c.lineWidth = 5; line(c, 0, -w, range, -w); line(c, 0, w, range, w);
+      c.strokeStyle = '#4fd8c4'; c.lineWidth = 9; for (let x = g.t * 420 % 150; x < range - 40; x += 150) { c.globalAlpha = .55; c.beginPath(); c.moveTo(x, -w * .6); c.lineTo(x + 40, 0); c.lineTo(x, w * .6); c.stroke(); }
+    },
+    reflection(c, { t, T, s: { r } }, g) {
+      c.globalAlpha = .13; circle(c, 0, 0, r); c.fill(); c.strokeStyle = '#4fd8c4'; c.lineWidth = 6; for (let n = 0; n < 3; n++) { const k = (g.t * .45 + n / 3) % 1; c.globalAlpha = .6 * (1 - k); circle(c, 0, 0, r * k); c.stroke(); }
+      c.strokeStyle = c.fillStyle; c.globalAlpha = .7; c.lineWidth = 4; circle(c, 0, 0, r); c.stroke(); c.globalAlpha = 1; c.lineWidth = 13; c.beginPath(); c.arc(0, 0, r, -TAU / 4, TAU * (t / T - .25)); c.stroke();
+    },
+    visage(c, { a, r }) { c.rotate(a); c.scale(r / 20, r / 20); strokes(c, [['M-26-20C6-26 22-14 22 0C22 14 6 26-26 20C-12 8-12-8-26-20Z', 0, c.fillStyle], [[8, -8, 4.5], 0, '#fff'], [[8, 8, 4.5], 0, '#fff'], ['M15-7C19-3 19 3 15 7', 2.5]]); },
+    gaze(c, { x, y, t, T, a, r, near, arm, speed, prey }, g) {      // asleep, awake and looking around, or after somebody. In the air it's only the eye
+      const open = arm > 0 ? .25 : 1, way = prey ? angle({ x, y }, lastSeen(prey)) : speed ? a : g.t * 2;
+      if (near) { c.globalAlpha = arm > 0 ? .05 : .1; circle(c, 0, 0, near); c.fill(); c.globalAlpha = .6; c.lineWidth = 4; if (arm > 0) c.setLineDash([26, 20]); circle(c, 0, 0, near); c.stroke(); c.setLineDash([]); c.globalAlpha = 1; c.lineWidth = 11; c.beginPath(); c.arc(0, 0, near, -TAU / 4, TAU * (t / T - .25)); c.stroke(); }
+      c.globalAlpha = 1; c.lineWidth = 7; c.beginPath(); c.moveTo(-58, 0); c.quadraticCurveTo(0, -62 * open, 58, 0); c.quadraticCurveTo(0, 62 * open, -58, 0); c.fillStyle = '#efe9ff'; c.fill(); c.stroke();
+      if (open === 1) { c.fillStyle = prey || speed && !near ? '#ff4d5e' : '#1b1030'; circle(c, Math.cos(way) * 14, Math.sin(way) * 8, 15); c.fill(); }
+    },
+    maw(c, { a, t, T, s }) {                               // the teeth meet when it snaps
+      const k = 1 - t / T;
+      c.rotate(a); c.beginPath(); for (const l of s.lines) { l.forEach((p, n) => n ? c.lineTo(...p) : c.moveTo(...p)); c.closePath(); } c.globalAlpha = .1 + .25 * k; c.fill(); c.globalAlpha = .8; c.lineWidth = 5; c.stroke();
+      c.globalAlpha = .9; c.fillStyle = '#fff'; for (const side of [-1, 1]) for (let y = -240; y <= 240; y += 80) { const x = side * (170 - 150 * k); c.beginPath(); c.moveTo(x, y - 26); c.lineTo(x - side * 46, y); c.lineTo(x, y + 26); c.fill(); }
+    },
+    signature(c, { t, T, s: { r } }, g) { const k = 1 - t / T; c.globalAlpha = .1; circle(c, 0, 0, r); c.fill(); c.globalAlpha = .3; circle(c, 0, 0, r * k); c.fill(); c.globalAlpha = .8; c.lineWidth = 5; circle(c, 0, 0, r); c.stroke(); c.strokeStyle = '#ffe27a'; c.lineWidth = 9; for (let n = 0; n < 3; n++) { const b = g.t * 3 + n * TAU / 3; c.beginPath(); c.arc(0, 0, r * (1 - k) + 40, b, b + 1.3); c.stroke(); } },
+    despair(c, { r }, g) { c.globalAlpha = .5; circle(c, 0, 0, r); c.fill(); c.globalAlpha = 1; c.fillStyle = '#140d24'; circle(c, 0, 0, r * .6); c.fill(); c.lineWidth = 9; for (let n = 0; n < 3; n++) { const b = g.t * 14 + n * TAU / 3; c.beginPath(); c.arc(0, 0, r * .8, b, b + 1.2); c.stroke(); } },
+    spiral(c, { t, T, by: { s: { burst: r } } }, g) {             // it grows to the dashed line and bursts there
+      const k = 1 - t / T, now = r * k;
+      c.globalAlpha = .16; circle(c, 0, 0, now); c.fill(); c.globalAlpha = .85; c.lineWidth = 6; circle(c, 0, 0, now); c.stroke(); c.globalAlpha = .6; c.lineWidth = 4; c.setLineDash([30, 26]); circle(c, 0, 0, r); c.stroke(); c.setLineDash([]);
+      c.strokeStyle = '#bd93ff'; c.lineWidth = 8; for (let n = 0; n < 3; n++) { c.globalAlpha = .6; c.beginPath(); for (let i = 0; i < 16; i++) { const b = n * TAU / 3 - g.t * 5 + i * .22, far = now * i / 15; c.lineTo(Math.cos(b) * far, Math.sin(b) * far); } c.stroke(); }
+    },
+  },
+});
+
+// Gragas, patch 26.24. The numbers, their sources and what's in doubt: research\champs\gragas.md
+// On him: cheers: Happy Hour has to wait     barrel: one of his is out, it: the thing, v: how many times as strong it is by now     tipsy: he takes less damage     brawl: his next attack is the strong one
+champion('gragas', {
+  base: { hp: [640, 115], hp5: [5.5, .5], mp: [400, 47], mp5: [6, .8], armor: [38, 5], mr: [32, 2.05], ad: [64, 3.5], as: [.675, .0205, .625], speed: 330, range: 125, windup: .25, feet: 50, body: 80, suits: 'magic' },
+  order: 'QEWQQRQEQ',
+  kit: ({ level, ap, atQ, atW, atE, atR }) => {
+    const happy = { name: 'Happy Hour', heal: .055, rest: level < 6 ? 12 : level < 11 ? 10 : level < 16 ? 8 : 6,
+      desc: 'When you use a skill you heal by {heal%} of your max health, at most every {rest}s.' };
+    const cheer = (g, me) => { if (!me.fx.cheers) { give(me, 'cheers', happy.rest); heal(g, me, happy.heal * me.max); } };
+
+    const roll = { name: 'Barrel Roll', cd: atQ(10, 9, 8, 7, 6), cost: 80, cast: .25, early: true, mid: true, eager: true, aim: 'spot', type: 'magic', area: true, range: 850, r: 250, speed: 1000, time: 4, ripe: 2, most: 1.5, hold: 2,
+      dmg: atQ(80, 120, 160, 200, 240) + .8 * ap, slow: atQ(.4, .45, .5, .55, .6),
+      desc: 'Roll a barrel there. Press again to set it off, or it does that itself after {time}s: {dmg} magic damage to everyone around it, and they\'re {slow%} slower for {hold}s. Both grow to {most} times as much while it lies there for {ripe}s.',
+      now: me => me.fx.barrel && burst,
+      // It's there from the throw on, as the place where it's going to lie. wait: seconds until it does
+      fire(g, me, c) {
+        const s = this, way = Math.max(1, dist(me, c)), T = way / s.speed, strong = () => 1 + (s.most - 1) * clamp(-it.wait / s.ripe, 0, 1), mine = () => me.fx.barrel && me.fx.barrel.it === it;
+        const it = lay(g, me, { look: 'barrel', x: c.x, y: c.y, t: T + s.time, wait: T, by: c,
+          due: foe => Math.max(it.wait, (s.r - dist(it, foe)) / speedOf(foe) + .1),            // at any moment, so out by the shortest way
+          fly(dt) {
+            it.wait -= dt;
+            if (mine()) me.fx.barrel.v = strong();
+            if (it.t <= dt) show(g, 'blast', .35, { x: it.x, y: it.y, r: s.r, side: me.side });
+          },
+          go(foe) { const hit = by(c), k = strong(); land(g, me, foe, s.dmg * k, hit); control(g, foe, 'slow', s.hold, s.slow * k, hit); } });
+        give(me, 'barrel', it.t, 1).it = it;
+        shoot(g, me, angle(me, c), { src: c, speed: s.speed, range: way, r: 40, gear: true, look: 'keg', lob() {}, stop() { if (mine()) delete me.fx.barrel; g.things = g.things.filter(o => o !== it); } });
+      } };
+    const burst = { ...roll, name: 'Set It Off', again: true, quiet: true, cast: 0, cost: 0, aim: 'self', range: 0, r: 0, speed: 0, now: null, power: me => roll.dmg * amount(me, 'barrel'),
+      fire(g, me) { const { it } = me.fx.barrel; it.t = Math.max(0, it.wait); delete me.fx.barrel; } };             // while it still rolls: as soon as it's there
+
+    const rage = { name: 'Drunken Rage', cd: 5, cost: 30, cast: .75, walk: true, waits: true, shut: true, early: true, aim: 'self', type: 'magic', area: true, steady: 'brawl', time: 2.5, wait: 5, far: 50, wide: 250, share: .07,
+      less: atW(.1, .14, .18, .22, .26) + .0004 * ap, dmg: atW(20, 50, 80, 110, 140) + .7 * ap,
+      desc: 'Take {less%} less damage for {time}s, and drink for {cast}s. After that your next attack within {wait}s reaches further, nothing stops it, and it deals {dmg} plus {share%} of their max health as magic damage to everyone around them. A stun or silence ends the drink.',
+      power(me, foe) { return this.dmg + this.share * foe.max; },
+      begin(g, me) { cancelAttack(me); give(me, 'tipsy', this.time, this.less); cheer(g, me); },
+      fire(g, me) { give(me, 'brawl', this.wait); },
+      hit(g, me, foe) {
+        const cast = {};
+        show(g, 'blast', .3, { x: foe.x, y: foe.y, r: this.wide, side: me.side });
+        for (const f of caught(me, { r: this.wide }, { x: foe.x, y: foe.y })) hurt(g, f, me, this.power(me, f), { how: 'skill', type: 'magic', s: this, i: 1, spell: true, area: true, cast });
+      } };
+
+    const slam = { name: 'Body Slam', cd: atE(14, 13.5, 13, 12.5, 12), cost: 50, cast: 0, aim: 'line', moves: true, flees: true, free: true, type: 'magic', area: true, range: 600, w: 180, ahead: 40, speed: 900, push: 100, stun: 1, back: .4, dmg: atE(80, 125, 170, 215, 260) + .6 * ap,
+      desc: 'Charge {range} ahead and into the first enemy in the way: {dmg} magic damage, a small push and a stun of {stun}s. If you hit somebody, {back%} of the cooldown is gone. Q and R work on the way.',
+      fire(g, me, c) {
+        const s = this;
+        tell(me, 'moved', g);
+        dash(me, c.a, s.speed, s.range / s.speed, { open: true, by: c, r: s.w, ahead: s.ahead, hit(_, way) {
+          me.cd[2] -= s.back * s.cd;
+          for (const foe of caught(me, { r: s.w, edge: true }, nose(me, way))) {
+            const hit = by(c);
+            land(g, me, foe, s.dmg, hit);
+            shove(g, foe, angle(me, foe), s.push, s.speed, hit);
+            control(g, foe, 'stun', s.stun, 0, hit);       // also whoever can't be moved
+          }
+        } });
+      } };
+
+    const cask = { name: 'Explosive Cask', cd: atR(100, 85, 70), cost: 100, cast: .25, mid: true, aim: 'spot', type: 'magic', area: true, range: 1000, r: 400, fly: .5, push: 900, back: 1800, behind: 150, dmg: atR(200, 300, 400) + .8 * ap,
+      desc: 'Throw a cask that lands {fly}s later: {dmg} magic damage to everyone around it, and it throws them {push} away from its middle, or as far as there\'s room. Behind them, it throws them to you. The line shows where they\'d end.',
+      put(me, p) { const a = angle(me, p); return { x: p.x + Math.cos(a) * this.behind, y: p.y + Math.sin(a) * this.behind }; },      // behind them, so that they fly to him
+      aims: (me, foe) => [130, 230, 330].flatMap(r => Array.from({ length: 7 }, (_, n) => { const a = angle(me, foe) + n * TAU / 7; return inArena(foe.x + Math.cos(a) * r, foe.y + Math.sin(a) * r, 0); })),      // where the middle is decides which way they fly
+      fire(g, me, c) {
+        const s = this, way = Math.max(1, dist(me, c)), it = lay(g, me, { look: 'crash', x: c.x, y: c.y, t: s.fly, by: c,
+          fly(dt) { if (it.t <= dt) show(g, 'blast', .4, { x: it.x, y: it.y, r: s.r, side: me.side }); },
+          go(foe) { const hit = by(c); land(g, me, foe, s.dmg, hit); shove(g, foe, outward(it, foe, me), s.push, s.back, hit); } });
+        shoot(g, me, angle(me, c), { src: c, speed: way / s.fly, range: way, r: 50, gear: true, look: 'cask', lob() {}, stop() { g.things = g.things.filter(o => o !== it); } });
+      } };
+
+    return {
+      name: 'Gragas', color: '#d98f4a',
+      weapon: [['M9-13Q24-9 21 0 24 9 9 13Q15 0 9-13Z', 1.5, '#c8522a'], ['M10 15Q23 10 36 15V33Q23 38 10 33Z', 2, '#7a4a26'], ['M17 13V35M29 13V35', 2.5]],
+      tip: 'Roll a barrel, drink, and run into them with your belly. Your cask throws them where you want them, so aim it behind them.',
+      passive: happy, recalls: true,                       // E, Q and R pressed during the drink all come after it
+      pips: me => [me.fx.cheers ? 0 : 1, 1, '#ffd98a', true],
+      auras: [['brawl', '#ff7a3c', 5], ['tipsy', '#ffd98a', 2.5]],
+      tick(g, me) {                                        // what stops a drink. And whatever is pressed meanwhile comes right after it
+        const { cast } = me;
+        if (!cast || cast.i !== 1) return;
+        if (helpless(me) || me.fx.hush) me.cast = null; else for (let q = me.queued; q; q = q.old) q.t = Math.max(q.t, cast.t + .6);      // the last one may have to wait for the casts of Q and R
+      },
+      cast(g, me, c) { if (c.i !== 1) cheer(g, me); },     // W counts from the first gulp
+      less: (g, me, foe, hit) => hit.type === 'true' ? 0 : amount(me, 'tipsy'),
+      far: me => me.fx.brawl ? rage.far : 0,
+      swing(g, me) {
+        if (!me.fx.brawl) return;
+        delete me.fx.brawl;
+        return { then: f => rage.hit(g, me, f) };
+      },
+      skills: [roll, rage, slam, cask],
+    };
+  },
+  looks: (() => {
+    const BREW = '#ffb454', WOOD = '#7a4a26';
+    // A barrel from the side, that big
+    const wood = (c, r) => { const { strokeStyle } = c; c.fillStyle = WOOD; c.lineWidth = r * .14; c.beginPath(); c.moveTo(-r, -r * .62); c.quadraticCurveTo(0, -r, r, -r * .62); c.lineTo(r, r * .62); c.quadraticCurveTo(0, r, -r, r * .62); c.closePath(); c.fill(); c.stroke();
+      c.strokeStyle = '#eef2f6'; c.beginPath(); for (const x of [-.5, .5]) { c.moveTo(x * r, -r * .74); c.lineTo(x * r, r * .74); } c.stroke(); c.strokeStyle = strokeStyle; };
+    return {
+      // Whom it reaches. It fills up while it gets stronger, then everything is golden. The thick line: how long it still lies there
+      barrel(c, { t, wait, by: { s: { r, time, ripe } } }, g) {
+        const k = clamp(-wait / ripe, 0, 1), full = k === 1;
+        if (full) c.strokeStyle = c.fillStyle = BREW;
+        c.globalAlpha = .1; circle(c, 0, 0, r); c.fill(); c.globalAlpha = wait > 0 ? .45 : .8; c.lineWidth = 5; c.stroke();
+        if (wait > 0) return;
+        c.globalAlpha = .22; circle(c, 0, 0, r * k); c.fill();
+        c.globalAlpha = 1; c.lineWidth = 13; c.beginPath(); c.arc(0, 0, r, -TAU / 4, TAU * (Math.min(1, t / time) - .25)); c.stroke();
+        c.rotate(full ? Math.sin(g.t * 40) * .1 : 0); wood(c, 46 + 12 * k);
+      },
+      keg(c, { a, life }) { c.rotate(a + TAU / 4); c.scale(1, 1 - .12 * Math.abs(Math.sin(life * 12))); wood(c, 46); },
+      cask(c, { life }) { const h = Math.sin(clamp(life * 2, 0, 1) * Math.PI); c.scale(1 + .5 * h, 1 + .5 * h); c.rotate(life * 13); wood(c, 60); },
+      // Where it comes down. The disc has grown to the edge when it hits
+      crash(c, { t, T, s: { r } }) {
+        circle(c, 0, 0, r); c.globalAlpha = .12; c.fill(); c.globalAlpha = .9; c.lineWidth = 6; c.stroke();
+        circle(c, 0, 0, r * (1 - t / T)); c.globalAlpha = .22; c.fill();
+        c.globalAlpha = .9; c.beginPath(); for (let n = 0; n < 8; n++) { const a = n * TAU / 8, x = Math.cos(a), y = Math.sin(a); c.moveTo(x * r * .5, y * r * .5); c.lineTo(x * r * .8, y * r * .8); c.moveTo(Math.cos(a - .12) * r * .7, Math.sin(a - .12) * r * .7); c.lineTo(x * r * .8, y * r * .8); c.lineTo(Math.cos(a + .12) * r * .7, Math.sin(a + .12) * r * .7); } c.stroke();      // outwards
+      },
+    };
+  })(),
+  brain: {
+    // In with Drunken Rage and Body Slam together, then away again until both are back. Whoever shoots would only be glad about that
+    // With an edge behind him and them close there's nowhere to go: then he turns round and fights, until they're away or both are back
+    spacing(k) { const { me, d } = k, b = me.brain, go = k.foe.c.ranged || k.held > .2 || k.foeHp < .15 || this.goes(k); b.bay = !go && (b.bay ? d < 700 : d < 450 && rim(me) < 200); return go || b.bay ? 0 : 700; },
+    goes: ({ me: { fx, cd, c: { skills } } }) => !!fx.brawl || !skills[2].rank || (cd[2] < 1 && cd[1] < 1.5),
+    // Is it time to set the barrel off? When they're about to leave it, when it won't get any stronger, or when the cask is about to throw them out of it
+    pop(k, soon) {
+      const { g, me } = k, { it, v } = me.fx.barrel, { r, dmg, most } = me.c.skills[0], t = Math.max(0, it.wait), off = t => dist(it, soon(t));
+      return off(t) < r - 5 && (v >= most || off(t + .15) > r - 15 || k.kills(0, dmg * v) || g.things.some(o => o.owner === me && o.look === 'crash' && o.t < .12)) && k.use(0);
+    },
+    // Would everything he has kill them now?
+    ends(k) {
+      const { me, foe } = k, { fx, cd, c } = me, [roll, rage, slam, cask] = c.skills;
+      return k.kills(3, cask.dmg + c.ad + (fx.barrel || cd[0] < 1 ? roll.dmg : 0) + (slam.rank && cd[2] < 1 ? slam.dmg : 0) + (rage.rank && (fx.brawl || cd[1] < 1) ? rage.power(me, foe) : 0));
+    },
+    // Where to throw R, by where they'd land: into his barrel, to him if they shoot or if that's their end, else off him
+    hurl(k, soon) {
+      const { me, foe } = k, { cast, fly, push, behind } = me.c.skills[3], { barrel } = me.fx, p = { ...soon(k.held > .3 ? 0 : cast + fly), r: foe.r, rocks: foe.rocks }, near = foe.c.ranged || this.ends(k) ? -1 : 1;
+      const worth = a => { const to = pushed(p, a, push); return near * dist(me, to) + (barrel && dist(barrel.it, to) < me.c.skills[0].r - 20 ? 500 : 0); };
+      const a = Array.from({ length: 16 }, (_, n) => angle(me, p) + n * TAU / 16).reduce((a, b) => worth(b) > worth(a) ? b : a);
+      return { x: p.x - Math.cos(a) * behind, y: p.y - Math.sin(a) * behind };
+    },
+    cast(k) {
+      const { me, foe, d } = k, { spot } = me.brain, { fx, c, cd } = me, [roll, rage, slam, cask] = c.skills, soon = t => inArena(spot.x + spot.vx * t * k.lv.lead, spot.y + spot.vy * t * k.lv.lead, foe.r), near = d < k.reach + 60;
+      if (k.ready(0) && fx.barrel && this.pop(k, soon)) return true;
+      if (k.ready(3) && d < cask.range && (k.kills(3) || (!fx.brawl && k.held > .15 && d < 600))) return k.use(3, this.hurl(k, soon));
+      if (k.ready(1) && !fx.brawl && (near ? me.atkCd > .5 : d < 750 && slam.rank && cd[2] < 1)) return k.use(1);
+      if (k.ready(2) && d < 560 && !foe.fx.parry && !k.held && (fx.brawl || !rage.rank || cd[1] > 1)) return k.use(2, soon(Math.max(0, d - 285) / slam.speed));
+      if (k.ready(0) && !fx.barrel && d < roll.range + 100 && (k.held ? !fx.brawl : !k.ready(2) || d > 600)) return k.use(0, soon(roll.cast + d / roll.speed));
+    },
+    dash(k) {                                              // on the way with E: Q to where they'll lie
+      const { me } = k, { spot } = me.brain, { vx, vy } = me.dash, v = Math.hypot(vx, vy), { push } = me.c.skills[2];
+      return k.ready(0) && !me.fx.barrel && k.use(0, { x: spot.x + vx / v * push, y: spot.y + vy / v * push });
+    },
+  },
+});
+
+// Riven, patch 26.24. The numbers, their sources and what's in doubt: research\champs\riven.md
+champion('riven', {
+  base: { hp: [630, 100], hp5: [8.5, .5], mp: [0, 0], mp5: [0, 0], armor: [33, 4.4], mr: [32, 2.05], ad: [64, 3], as: [.625, .035], speed: 340, range: 125, windup: .16667, feet: 35 },
+  order: 'QEWQQRQEQ',
+
+  // On her   runes: charges for her attacks     wings: so many Qs are done, and how long the next one can come     owed: a Q at somebody has ordered an attack that hasn't begun yet
+  // valor: E carries her, or has just done so: W and R don't hold her up then     exile: her R, during which the kit has form 1, v: 1 once Wind Slash can come, 2 when it has
+  kit: ({ form, bonus, ad, even, adOf, atQ, atW, atE, atR, thief }) => {
+    const winding = me => !!me.windup;                     // what's pressed during her own wind-up comes right after the hit. In League it would call that off
+    // During E there's no cast that anything has to wait for, she just can't walk or attack for as long
+    const flowing = s => ({ ...s, cast: 0, mid: true, now: null, fire(g, me, c) { give(me, 'stuck', s.cast); extend(me, 'unarmed', s.cast + (s.lock || 0)); if (s.goes) after(g, s.cast, () => { if (me.hp > 0) s.goes(g, me, c); }); } });
+
+    const blade = { name: 'Runic Blade', share: even(.3, .45), most: 3, time: 6,
+      desc: 'Every skill charges your sword for {time}s, up to {most} times, each single Q and Wind Slash as well. An attack that hits uses one charge and deals {share%} more damage.' };
+
+    const wing = { name: 'Broken Wings', cd: 13, cast: 0, aim: 'line', area: true, moves: true, free: true, halts: true, eager: true, resets: true, range: 225, finds: 115, r: form ? 200 : 150, ahead: 100, time: 4, gap: .3125, lands: .25, lock: .4,
+      dmg: atQ(45, 75, 105, 135, 165) + atQ(.6, .65, .7, .75, .8) * bonus, air: .75, push: 75, drift: .5, nth: 0,
+      desc: 'Dash and slash for {dmg} damage, three times, each up to {time}s after the last. The third throws them up for {air}s. With the cursor on the enemy you stop in front of them and attack right after it by yourself. Your next attack is ready at once.',
+      needs: ({ foe: me }) => !me.fx.ground,
+      spares: me => winding(me) || (!!me.fx.owed && !['move', 'hold'].includes(me.order.type) && inSight(me.foe) && dist(me, me.foe) <= reach(me)),
+      // Where it ends: in front of whom it's meant for, or all the way. Only the third crosses terrain, but not the edges of the arena
+      stop(me, a, on) { return pushed(this.nth > 1 ? { x: me.x, y: me.y, r: me.r } : me, a, on ? clamp(dist(me, on) - me.r - on.r, 0, this.range) : this.range); },
+      joins(me, { on }, a) { return { ...this.stop(me, a, on), s: { r: this.r, ahead: this.ahead }, a }; },
+      fire(g, me, c) {
+        const { a, on } = c, { x, y, way } = this.stop(me, a, on), T = this.lands, last = this.nth > 1;
+        if (last) delete me.fx.wings; else give(me, 'wings', this.time, this.nth + 1);
+        delete me.fx.owed;
+        if (on) { me.order = { type: 'attack' }; give(me, 'owed', 1); }
+        extend(me, 'unarmed', this.lock);
+        extend(me, 'drift', T + .02);                      // or landing next to somebody would push them out of it
+        tell(me, 'moved', g);
+        const slash = lay(g, me, { look: 'wings', x, y, a, t: T, by: c, go: f => {
+          const hit = by(c), b = angle(me, f), speed = this.push / this.drift;
+          if (land(g, me, f, me.c.skills[0].dmg, hit) && last && control(g, f, 'air', this.air, 0, hit)) dash(f, b, speed, pushed(f, b, this.push).way / speed, { push: true });
+        } });
+        dash(me, a, way / T, T, { shut: true, bumps: !last, end: () => show(g, 'flash', .2, { x, y, a, s: this, side: me.side }), stop() { g.things = g.things.filter(o => o !== slash); } });
+      } };
+    const more = { ...wing, again: true, needs: ({ foe: me }) => !me.fx.ground && me.fx.wings.t <= wing.time - wing.gap + 1e-9 };
+    const wings = [null, { ...more, nth: 1 }, { ...more, nth: 2, r: form ? 300 : 250, lands: .35, lock: .5 }];
+
+    const burst = { name: 'Ki Burst', cd: atW(11, 10, 9, 8, 7), cast: .2667, aim: 'self', area: true, r: form ? 360 : 300, lock: .1, dmg: atW(65, 95, 125, 155, 185) + bonus, stun: .75,
+      desc: 'Deal {dmg} damage to everyone around you and stun them for {stun}s. During E it doesn\'t hold you up.',
+      spares: winding,
+      now: me => me.fx.valor && burstOnTheWay,
+      begin(g, me, c) {
+        show(g, 'ring', .3, { x: me.x, y: me.y, r: this.r, side: me.side });
+        for (const f of caught(me, this)) { const hit = by(c); if (land(g, me, f, this.dmg, hit)) control(g, f, 'stun', this.stun, 0, hit); }
+      },
+      fire(g, me) { extend(me, 'unarmed', this.lock); } };
+    const burstOnTheWay = flowing(burst);
+
+    const least = atR(100, 150, 200) + .55 * bonus;
+    const exile = { name: 'Blade of the Exile', cd: atR(120, 90, 60), cast: .25, aim: 'self', lasts: 'exile', brings: ['far'], wait: .5, time: 15, ad: .2, far: 75, dmg: least, most: 3 * least, full: .75,
+      desc: (thief ? 'For {time}s you have more attack damage the more ability power you have, and your attacks reach further.' : 'For {time}s you have {ad%} more attack damage, and your attacks, Q and W reach further.')
+        + ' Press again, once, for Wind Slash: {dmg} damage in front of you, up to {most} the less health they have left.',
+      spares: winding,
+      now({ fx }) {                                        // the second press counts from halfway through the wait. Sooner it's a slip of the finger
+        const s = !fx.exile ? 0 : fx.exile.v < 2 && fx.exile.t <= this.cast + this.time - this.wait / 2 ? 1 : null;
+        return s !== null && [fx.valor && exileOnTheWay, fx.valor ? wavesOnTheWay : waves][s];
+      },
+      begin(g, me) {
+        const n = this.ad * adOf(me), T = exile.cast + this.time;
+        give(me, 'exile', T);
+        after(g, this.wait, () => { if (me.hp > 0) lend(me, 'exile', T - this.wait, { ad: n, form: 1 }).v = 1; });
+      },
+      power(me, foe) { return this.dmg + (this.most - this.dmg) * Math.min(1, (1 - foe.hp / foe.max) / this.full); },
+      fire() {} };
+    const exileOnTheWay = flowing(exile);
+    const waves = { ...exile, name: 'Wind Slash', again: true, eager: true, now: null, aim: 'line', area: true, range: 1100, w: 100, speed: 1600, side: TAU / 40,
+      needs: ({ foe: me }) => me.fx.exile.v === 1,
+      joins(me, at, a) {                                   // all three at once, up to where they still meet somebody
+        const { w, side } = this, end = this.range - me.foe.r, out = side + Math.atan2(w, end), bow = (r, from, to) => Array.from({ length: 17 }, (_, n) => { const b = from + (to - from) * n / 16; return [r * Math.cos(b), r * Math.sin(b)]; });
+        return { x: me.x, y: me.y, a, s: { lines: [[...bow(Math.hypot(end, w), -out, out), ...bow(w, side + TAU / 4, TAU * .75 - side)]] } };
+      },
+      begin(g, me) { me.fx.exile.v = 2; },
+      fire(g, me, c) { this.goes(g, me, c); },
+      goes(g, me, c) {                                     // three side by side, but only one of them hurts the same enemy
+        const met = [];
+        for (const n of [0, 1, -1]) shoot(g, me, c.a + n * this.side, { src: c, speed: this.speed, range: this.range, r: this.w, look: 'windslash', onward: true, hit: f => { if (!met.includes(f)) { met.push(f); land(g, me, f, me.c.skills[3].power(me, f), by(c)); } } });
+      } };
+    const wavesOnTheWay = flowing(waves);
+
+    return {
+      name: 'Riven', color: '#b7dcae', recalls: true,
+      weapon: form ? [['M10 14 50 6', 7], ['M12 6 18 22', 4]] : [['M10 14 32 9', 7], ['M12 6 18 22', 4]],
+      tip: 'Swordswoman who lives by her rhythm: an attack after every skill. Dash in with E, stun with W, and throw them up with the third Q.',
+      passive: blade,
+      pips: me => [amount(me, 'runes'), blade.most, '#a6f7b5'],
+      auras: [['exile', '#a6f7b5', 4, 1]],
+      cast(g, me) { give(me, 'runes', blade.time, Math.min(blade.most, amount(me, 'runes') + 1)); },
+      far: ({ fx }) => fx.exile && fx.exile.v ? exile.far : 0,
+      start(g, me) { delete me.fx.owed; },
+      swing(g, me) {
+        const n = amount(me, 'runes');
+        if (n) return { more: blade.share * ad, then() { if (n > 1) give(me, 'runes', blade.time, n - 1); else delete me.fx.runes; } };
+      },
+      skills: [
+        { ...wing, now: ({ fx }) => fx.wings && wings[fx.wings.v] },
+        burst,
+        { name: 'Valor', cd: atE(10, 9, 8, 7, 6), cast: 0, aim: 'spot', moves: true, free: true, flees: true, halts: true, needs: ({ foe: me }) => !me.fx.ground, range: 250, speed: 1200, after: .1, time: 1.5, shield: atE(70, 95, 120, 145, 170) + 1.1 * bonus,
+          desc: 'Dash to the cursor and shield yourself against {shield} damage for {time}s. W and R work on the way, and Q right after it.',
+          fire(g, me, c) {
+            const T = pushed(me, c.a, Math.min(this.range, dist(me, c))).way / this.speed;
+            shield(g, me, 'valor', this.shield, this.time);
+            give(me, 'valor', T + this.after);
+            tell(me, 'moved', g);
+            dash(me, c.a, this.speed, T, { open: true, bumps: true });
+          } },
+        exile,
+      ] };
+  },
+  looks: {
+    // Where the slash of a Q comes down. The disc has grown to the edge when it hits
+    wings(ctx, o) {
+      const full = ctx.globalAlpha, { r, ahead } = o.s;
+      ctx.rotate(o.a); ctx.translate(ahead, 0);
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.globalAlpha = full * .1; ctx.fill(); ctx.globalAlpha = full * .7; ctx.lineWidth = 4; ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, r * (1 - o.t / o.T), 0, TAU); ctx.globalAlpha = full * .25; ctx.fill(); ctx.globalAlpha = full;
+    },
+    // As wide as it hits
+    windslash(ctx, o) {
+      const full = ctx.globalAlpha, { r } = o, bow = k => ctx.quadraticCurveTo(r * k, 0, 0, r);
+      ctx.rotate(o.a);
+      ctx.beginPath(); ctx.moveTo(0, -r); bow(.9); ctx.quadraticCurveTo(r * .1, 0, 0, -r); ctx.globalAlpha = full * .35; ctx.fill(); ctx.globalAlpha = full;
+      ctx.beginPath(); ctx.moveTo(0, -r); bow(.9); ctx.lineWidth = 9; ctx.strokeStyle = '#d9ffe2'; ctx.stroke();
+    },
+  },
+  brain: {
+    // A short trade: in with everything, and out again until Q is back, once that hurts enough to be worth it. Not from somebody who'd go on shooting at her, and not when they're nearly dead
+    waits: ({ me, foeHp }) => me.c.skills[0].rank > 2 && !me.fx.wings && me.cd[0] > 1.5 && me.cd[0] < 12 && !me.foe.c.ranged && foeHp > .35,
+    spacing(k) { return this.waits(k) ? 600 : 0; },
+    guess: [1],
+    cast(k) {
+      const { me, foe } = k, { fx } = me, [q, w, e, r] = me.c.skills, { exile } = fx, near = k.d <= k.reach && !k.wary, wing = k.ready(0), slashes = q.range + q.ahead + q.r - 20;
+      if (exile && k.ready(3) && k.far(3) < 1000 && (k.kills(3, r.power(me, foe)) || k.foeHp < .35 || k.hp < .25 || exile.t < 1)) return k.use(3, k.aim(3));
+      if (near && (me.atkCd <= .05 || fx.owed)) return;                                    // the attack first: every skill makes the next one stronger, and Q readies it
+      if (k.ready(2) && this.waits(k) && k.d < 350) return k.use(2, k.hop(2));
+      if (k.ready(2) && wing && !near && k.d < slashes + e.range - 40) return k.use(2);    // there with E, the rest comes on the way
+      if (!exile && k.ready(3) && k.d < slashes) return k.use(3);
+      if (k.ready(1) && k.d < w.r - 20 && k.held < .15) return k.use(1);
+      if (wing && k.d < slashes) return k.use(0);
+      if (k.ready(2) && near) return k.use(2);                                             // a shield, and one more charge
+    },
+    dash(k) {                                              // during E, as nothing holds her up there
+      const { me } = k, { fx, c } = me, [q, w] = c.skills;
+      if (this.waits(k)) return;
+      if (!fx.exile && k.ready(3)) return k.use(3);
+      if (k.ready(1) && k.d < w.r - 20) return k.use(1);
+      if (!me.queued && k.d < q.range + q.ahead + q.r + 60) k.use(0);                      // starts as soon as she's there
+    },
+    escape: (k, soon) => soon < .35 && k.ready(2) && k.use(2, k.hop(2)),
+  },
+});
+
+// Zaahen, patch 26.24. The numbers, their sources and what's in doubt: research\champs\zaahen.md
+// On him   mettle: Determination, v: how many stacks     risen: he has got up again, until he could once more     glaive: his next attack is a Q, v: 0 with both strikes, 1 the one that knocks up, spent: Q is over all the same
+//   reprise: since the attack with both strikes. In the last `time` of it he can press again     aloft: during R, v: the share of damage he doesn't take     rising: he's getting up, in stasis()
+champion('zaahen', {
+  base: { hp: [640, 114], hp5: [7.5, .8], mp: [350, 55], mp5: [8.15, .75], armor: [36, 5], mr: [32, 2.05], ad: [63, 4], as: [.625, .025], speed: 345, range: 175, windup: .15625, feet: 35 },
+  order: 'QEWQQRQEQ',
+  kit: ({ level, even, bonus, rank, atQ, atW, atE, atR, thief }) => {
+    const war = { name: 'Cultivation of War', most: 12, time: 5, gap: .5, share: even(.015, .028), full: 2, down: 4, ticks: 32, back: level < 6 ? .3 : level < 11 ? .45 : level < 16 ? .6 : .75, rest: level < 6 ? 300 : level < 11 ? 240 : level < 16 ? 180 : 120,
+      desc: 'Each hit gives a stack: {share%} attack damage, and with all {most} twice as much. Then the bar under your health is red, and if they kill you, you get up again: {down}s later, with {back%} health and all stacks. That works once a fight. Stacks fade when you haven\'t hit for {time}s.' };
+    // So many stacks from now on. When their time is up 1 falls, then 2, then 3, always `gap` later
+    const carry = (me, v, t = war.time, drop = 1) => {
+      const had = amount(me, 'mettle');
+      Object.assign(give(me, 'mettle', t, v), { derived: { ad: (me, e) => me.c.ad * war.share * e.v * (e.v < war.most ? 1 : war.full) }, end() { if (v > drop) carry(me, v - drop, war.gap + this.t, drop + 1); } });
+      if (v !== had) refit(me);
+    };
+
+    const more = atQ(.2, .25, .3, .35, .4) * bonus;
+    const glaive = { name: 'The Darkin Glaive', cd: atQ(8, 7.5, 7, 6.5, 6), cost: 25, cast: 0, mid: true, aim: 'self', resets: true, steady: 'glaive', lasts: ({ fx }) => fx.reprise || (fx.glaive && !fx.glaive.spent),
+      far: 25, keep: 4, gap: .12, wait: 1.5, time: 4, air: .75, heal: atQ(.05, .06, .07, .08, .09), dmg: atQ(15, 30, 45, 60, 75) + more, more: atQ(30, 60, 90, 120, 150) + more,
+      desc: 'Your next attack comes at once, reaches a little further and strikes twice, for {dmg} more damage in all. It heals you by {heal%} of your max health. {wait}s later you can press again for free: another attack, for {more} more damage, that knocks them up for {air}s.',
+      now: me => me.fx.reprise && uplift,
+      fire(g, me) { cancelAttack(me); give(me, 'glaive', this.keep); } };
+    const uplift = { ...glaive, name: 'Rising Glaive', again: true, eager: true, cost: 0, dmg: glaive.more, now: null, needs: ({ foe: me }) => me.fx.reprise.t <= glaive.time,
+      fire(g, me) { cancelAttack(me); delete me.fx.reprise; give(me, 'glaive', this.keep, 1); } };
+
+    const dread = { name: 'Dreaded Return', cd: atW(14, 13.5, 13, 12.5, 12), cost: 50, cast: .5, aim: 'line', range: 850, w: 70, speed: 2900, onward: true, area: true, pulls: true,
+      dmg: atW(40, 60, 80, 100, 120) + .5 * bonus, tear: atW(30, 50, 70, 90, 110) + .3 * bonus, stun: .25, pull: 225, pace: 900,
+      desc: 'After {cast}s, throw your glaive through everyone on its way for {dmg} damage. When it turns back it hits them again, wherever they are by then, for {tear} damage, stuns them for {stun}s and pulls them closer.',
+      power() { return this.dmg + this.tear; },
+      fire(g, me, c) {
+        const met = [], it = bolt(g, me, c, 'dread', f => { if (land(g, me, f, this.dmg, by(c))) met.push(f); });
+        it.over = it.stop = () => {
+          show(g, 'streak', .3, { from: { x: it.x, y: it.y }, to: { x: me.x, y: me.y }, side: me.side });
+          for (const f of met) {
+            const hit = by(c), T = clamp(dist(me, f) - me.c.feet - f.c.feet, 0, this.pull) / this.pace;
+            land(g, me, f, this.tear, hit);
+            control(g, f, 'stun', this.stun, 0, hit);      // also those who can't be moved
+            if (T && control(g, f, 'air', T, 0, hit)) dash(f, angle(f, me), this.pace, T);
+          }
+        };
+      } };
+
+    const rush = { name: 'Aureate Rush', cd: atE(10, 9.5, 9, 8.5, 8), cost: 40, cast: 0, aim: 'spot', range: 350, speed: 900, r: 375, sweet: { r: 375, inner: 200 }, area: true, moves: true, free: true, flees: true,
+      dmg: atE(40, 60, 80, 100, 120) + .5 * bonus, outer: 1.5, share: atE(.04, .045, .05, .055, .06),
+      desc: 'Dash to the cursor and swing your glaive around you for {dmg} damage. The outer half of the circle deals {outer} times that, plus {share%} of their max health as magic damage. So land a bit away from them, not on top of them.',
+      power(me, foe) { return this.dmg * this.outer + this.share * foe.max; },
+      joins(me, at, a) { return { x: at.x, y: at.y, a, s: { aim: 'self', r: this.r, sweet: this.sweet } }; },
+      // Where to land for the outer half to hit somebody at p, close enough for an attack: with as short a dash as possible, and off to the side if an edge is in the way
+      put(me, p) {
+        const a = angle(p, me), far = clamp(dist(me, p), this.sweet.inner + 30, 285), at = turn => inArena(p.x + Math.cos(a + turn) * far, p.y + Math.sin(a + turn) * far, me.r);
+        return at([0, .5, -.5, 1, -1, 1.5, -1.5, 2, -2].find(turn => dist(at(turn), p) > this.sweet.inner + 20) || 0);
+      },
+      aims: (me, foe) => [225, 285, 350].flatMap(far => [0, .5, -.5, 1, -1, 2, -2].map(turn => { const a = angle(foe, me) + turn; return inArena(foe.x + Math.cos(a) * far, foe.y + Math.sin(a) * far, me.r); })),
+      fire(g, me, c) {
+        tell(me, 'moved', g);
+        dash(me, angle(me, c), this.speed, dist(me, c) / this.speed, { open: true, end: () => {
+          show(g, 'ring', .3, { x: me.x, y: me.y, r: this.r, side: me.side });
+          show(g, 'flash', .3, { x: me.x, y: me.y, a: 0, s: { aim: 'self', ...this.sweet }, side: me.side });
+          for (const foe of caught(me, this)) {
+            const outside = covers(this, me, 0, foe) === 2;
+            if (land(g, me, foe, this.dmg * (outside ? this.outer : 1), by(c)) && outside) hurt(g, foe, me, this.share * foe.max, by(c, 'magic'));
+          }
+        } });
+      } };
+
+    const ignored = atR(.1, .2, .3);
+    const grim = { name: 'Grim Deliverance', cd: atR(110, 95, 80), cost: 100, cast: .5, aim: 'spot', least: 10, range: 600, speed: 2800, r: 550, area: true, moves: true, shut: true, wait: .6, after: .125,
+      dmg: atR(250, 400, 550) + 2 * bonus, heal: .33, less: .5, pierce: ignored, brings: ['less'], always: { pen: ignored },
+      desc: `Rise into the air, fly to the cursor and come down about a second later, for {dmg} damage in a large circle. If that hits, it heals you by {heal%} of it. Until then you take {less%} less damage and nobody can move you. ${thief ? 'Until you use it you also ignore' : 'You also always ignore'} {pierce%} of their armor.`,
+      begin(g, me, c) {
+        c.at = lay(g, me, { look: 'grim', x: c.x, y: c.y, t: this.cast + dist(me, c) / this.speed + this.wait, by: c, go() {} });      // so that both see where he comes down. He hits where he really is by then
+        give(me, 'immune', this.cast);
+        give(me, 'aloft', c.at.t + this.after, this.less);
+      },
+      fire(g, me, c) {
+        const up = { firm: true, shut: true, high: true };
+        tell(me, 'moved', g);
+        dash(me, angle(me, c), this.speed, dist(me, c) / this.speed, { ...up, end: () => dash(me, 0, 0, c.at.t, { ...up, end: () => {
+          show(g, 'blast', .45, { x: me.x, y: me.y, r: this.r, side: me.side });
+          const { dmg } = this;                            // with the stack from this hit it would be more
+          if (caught(me, this).filter(f => land(g, me, f, dmg, by(c))).length) heal(g, me, this.heal * dmg);
+          dash(me, 0, 0, this.after, { shut: true });      // a moment until he can do anything
+        } }) });
+      } };
+
+    return {
+      name: 'Zaahen', color: '#d8743c', recalls: true,
+      weapon: [['M-16 16 36 11', 3.5], ['M31 17Q52 17 63 1Q47 3 32 5Z', 1.5, '#f6d27a']],
+      tip: 'Fighter with a glaive. Keep hitting: with all 12 stacks he hits far harder, and has to be killed twice.',
+      passive: war,
+      pierce: rank('R') && ignored,
+      bar(me) { const n = amount(me, 'mettle'); return [n, war.most, me.c.rises(me) ? '#ff4a3c' : n > 8 ? '#ff9d3c' : n > 3 ? '#ffd166' : '#eef2f6']; },
+      auras: [['glaive', '#f6d27a', 4]],
+      rises: me => amount(me, 'mettle') === war.most && !me.fx.risen ? war.back * me.max : 0,
+      fatal(g, me) {
+        if (!this.rises(me)) return false;
+        const q = me.windup && me.fx.glaive;               // a strike of Q that has begun goes on, and so do W and R. An ordinary attack and E don't
+        dispel(me, ['drift', 'shield', q && 'glaive']);     // what's his own or from his gear stays
+        if (q) q.spent = true; else me.windup = null;
+        halt(me);
+        me.hp = 1;
+        give(me, 'risen', war.rest);
+        carry(me, war.most);
+        stasis(me, war.down);
+        give(me, 'rising', war.down).end = () => { me.hp = war.back * me.max; carry(me, war.most); };         // not the ghost: that may also be somebody else's, such as Urgot's
+        after(g, 0, () => dispel(me, ['drift', 'shield', 'glaive', 'mettle', 'risen', 'rising', 'pin', 'ghost']));      // once more: what the hit that killed him leaves behind, such as Darius' bleeding, only comes after this
+        lay(g, me, { look: 'rising', x: me.x, y: me.y, t: war.down, to: me, speed: 1e4 });
+        say(g, me, 'Not dead yet', '#ffe08a', 20);
+        return true;
+      },
+      tick(g, me) { const { rising } = me.fx; if (rising) me.hp = Math.max(1, war.back * me.max * Math.floor((1 - rising.t / war.down) * war.ticks) / war.ticks); },
+      mend: me => me.fx.rising ? -1 : 0,                   // no other healing counts meanwhile
+      less: (g, me, foe, { type }) => type === 'true' ? 0 : amount(me, 'aloft'),
+      landed(g, me) { carry(me, Math.min(war.most, amount(me, 'mettle') + 1)); },
+      far: me => me.fx.glaive ? glaive.far : 0,
+      start(g, me) { const q = me.fx.glaive; if (q) q.t = Math.max(q.t, 2 * windupOf(me)); },              // begun in time is in time
+      swing(g, me, foe) {
+        const { glaive: q, blind } = me.fx, { ad, range } = me.c;
+        if (!q || dist(me, foe) >= reach(me) + 110) return;                      // if they get away it's still there for the next attack
+        delete me.fx.glaive;
+        if (q.v) {
+          if (foe.fx.parry && !blind) control(g, foe, 'air', uplift.air);        // blocked, but Riposte wants to know
+          return { flat: uplift.dmg, spell: true, then: (f, hit) => control(g, f, 'air', uplift.air, 0, hit) };
+        }
+        const crit = luck(me), half = glaive.dmg / 2;      // it's one attack: both strikes are as strong, and either both are critical or none
+        let cast = {};
+        if (!q.spent) give(me, 'reprise', glaive.wait + glaive.time);
+        heal(g, me, glaive.heal * me.max);
+        after(g, glaive.gap, () => {
+          show(g, 'slash', .16, { x: me.x, y: me.y, a: angle(me, foe), r: range, arc: .7, side: me.side });
+          land(g, me, foe, ad * crit / 2 + half, { how: 'attack', type: 'physical', cast, share: 1, basic: true, spell: true, crit, missed: !!blind });
+        });
+        return { more: -ad / 2, flat: half, crit, spell: true, then(f, hit) { ({ cast } = hit); } };
+      },
+      skills: [glaive, dread, rush, grim],
+    };
+  },
+  looks: {
+    // The glaive on its way, as wide as it hits
+    dread(ctx, o) {
+      const full = ctx.globalAlpha;
+      ctx.rotate(o.a);
+      ctx.globalAlpha = full * .4; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(-90, -o.r); ctx.quadraticCurveTo(90, 0, -90, o.r); ctx.stroke();
+      ctx.globalAlpha = full; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(-116, 0); ctx.lineTo(4, 0); ctx.stroke();
+      ctx.fillStyle = '#f6d27a'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-8, -24); ctx.quadraticCurveTo(44, -22, 70, 14); ctx.quadraticCurveTo(24, 4, -8, 14); ctx.closePath(); ctx.fill(); ctx.stroke();
+    },
+    // Where he comes down with R: the circle he hits, full when he does
+    grim(ctx, { t, T, by: { s: { r } } }) {
+      const full = ctx.globalAlpha, ring = r => { ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); };
+      ctx.globalAlpha = full * .14; ring(r); ctx.fill(); ctx.globalAlpha = full * .28; ring(r * (1 - t / T)); ctx.fill();
+      ctx.globalAlpha = full; ctx.lineWidth = 9; ring(r); ctx.stroke();
+      ctx.lineWidth = 5; ctx.beginPath();
+      for (let n = 0; n < 8; n++) { const a = n * TAU / 8, x = Math.cos(a), y = Math.sin(a); ctx.moveTo(x * r * .8, y * r * .8); ctx.lineTo(x * r * .95, y * r * .95); }
+      ctx.moveTo(0, -80); ctx.lineTo(26, 0); ctx.lineTo(0, 80); ctx.lineTo(-26, 0); ctx.closePath(); ctx.stroke();
+    },
+    // He's getting up: the circle closes until he does
+    rising(ctx, { t, T }) {
+      const full = ctx.globalAlpha;
+      ctx.globalAlpha = full * .2; ctx.beginPath(); ctx.arc(0, 0, 120, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.globalAlpha = full; ctx.strokeStyle = '#f6d27a'; ctx.lineWidth = 12; ctx.beginPath(); ctx.arc(0, 0, 120, -TAU / 4, TAU * (.75 - t / T)); ctx.stroke();
+    },
+  },
+  brain: {
+    guess: [1],
+    spacing: () => 0,
+    cast(k) {
+      const { me, foe } = k, { fx } = me, { spot } = me.brain, [glaive, dread, rush, grim] = me.c.skills, away = k.d > k.reach, pause = me.atkCd > .3;
+      if (k.ready(3) && k.d < grim.range + 200 && (k.kills(3) || k.hp < .5 || amount(me, 'mettle') > 8)) return k.use(3);
+      if (k.ready(0) && (k.d < k.reach + glaive.far + 30 ? pause : fx.reprise && fx.reprise.t < .4)) return k.use(0);       // right after an attack
+      if (k.ready(2) && (away || pause)) {
+        const at = rush.put(me, { x: spot.x + spot.vx * .2, y: spot.y + spot.vy * .2 });
+        if (dist(me, at) < rush.range) return k.use(2, at);
+      }
+      if (k.ready(1) && !fx.glaive && k.far(1) < dread.range * .9 && (k.held > .3 || (away ? !foe.fx.haste : me.atkCd > .5))) return k.use(1, k.aim(1));
+    },
+    dash: k => k.ready(0) && k.d < k.reach + 100 && k.use(0),                               // both strikes right after landing
+    // Out of the way of what would move him, to the side. hop() is for blinks, on such a way he'd still be hit
+    escape(k, soon) {
+      const { me } = k, { spot, side } = me.brain, a = angle(spot, me), far = me.c.skills[2].range;
+      const to = k.hard && soon > .15 && k.ready(2) && [1.6, -1.6, 2.2, -2.2].map(turn => inArena(me.x + Math.cos(a + turn * side) * far, me.y + Math.sin(a + turn * side) * far, me.r)).find(p => dist(me, p) > far * .8 && k.safe(p));
+      return to && k.use(2, to);
+    },
+    thief: { cast: k => k.ready(3) && k.d < k.me.c.skills[3].range && (k.held > .3 || k.hp < .5 || k.d < 350) && k.use(3) },
+  },
+});
 </script>
 
 <script id="runes">
@@ -6182,7 +7258,7 @@ const RUNES = {
     dealt(g, me, foe, hit) { if (!this.cd && direct(hit) && hindered(foe)) { this.cd = this.rest; proc(g, me, foe, this.dmg, 'true'); } } },
   tasteOfBlood: { name: 'Taste of Blood', tree: 'domination', row: 1, rest: 20, heal: scale(16, 40, .1, .05), desc: "Hurting the enemy heals you for {heal}, unless you're at full health.",
     dealt(g, me, foe, hit) { if (!this.cd && hit.dmg && me.hp < me.max) { this.cd = this.rest; heal(g, me, this.heal); } } },
-  suddenImpact: { name: 'Sudden Impact', tree: 'domination', row: 1, vain: whose('darius garen mordekaiser olaf viktor hwei vladimir trundle kennen rumble', { why: 'He has no dash, blink or stealth.', but: ['hextechRocketbelt'] }), time: 4, rest: 10, dmg: scale(20, 80), desc: "Dash, blink or leave stealth, then hit the enemy within {time}s to deal {dmg} extra damage, which armor can't stop.",
+  suddenImpact: { name: 'Sudden Impact', tree: 'domination', row: 1, vain: whose('sion darius garen mordekaiser olaf viktor hwei vladimir trundle kennen rumble', { why: 'He has no dash, blink or stealth.', but: ['hextechRocketbelt'] }), time: 4, rest: 10, dmg: scale(20, 80), desc: "Dash, blink or leave stealth, then hit the enemy within {time}s to deal {dmg} extra damage, which armor can't stop.",
     moved() { if (!this.cd) this.on = this.time; },
     dealt(g, me, foe) { if (this.on) { spent(this); proc(g, me, foe, this.dmg, 'true'); } } },
   sixthSense: { name: 'Sixth Sense', tree: 'domination', row: 2, idle: 'It only finds wards.' },
@@ -7325,10 +8401,10 @@ function flight(s, me, a, at) {
   const { foe } = me, { range, w, r } = s, ahead = d => ({ x: me.x + Math.cos(a) * d, y: me.y + Math.sin(a) * d, r: w });
   if (s.moves) {                                           // Camille goes further towards an enemy, and Yone part of the way with his whirlwind
     const run = s.touch ? dist(me, foe) < s.sees && turn(angle(me, foe), a) < TAU / 8 ? s.long : s.near : s.far || range, r = s.touch ? s.touch - me.r : s.r || w;
-    const free = toWall({ x: me.x + Math.sign(Math.cos(a)) * me.r, y: me.y + Math.sign(Math.sin(a)) * me.r }, a);
-    if (free >= run) return { parts: s.far ? [[run, r], [range - foe.r, w]] : [[run, r]] };
+    const free = toWall({ x: me.x + Math.sign(Math.cos(a)) * me.r, y: me.y + Math.sign(Math.sin(a)) * me.r }, a), start = ahead(s.ahead || 0);      // all of it is that far ahead, see nose() in the sim block
+    if (free >= run) return { start, parts: s.far ? [[run, r], [range - foe.r, w]] : [[run, r]] };
     const { x, y } = ahead(run), end = inArena(x, y, me.r), from = s.far ? me : ahead(free);           // the others slide along the edge, he flies straight to the nearest place inside
-    return { parts: [s.far ? [range - foe.r, w] : [free, r]], bent: { x: from.x, y: from.y, a: angle(from, end), parts: [[dist(from, end), r]] } };
+    return { start, parts: [s.far ? [range - foe.r, w] : [free, r]], bent: { x: from.x + start.x - me.x, y: from.y + start.y - me.y, a: angle(from, end), parts: [[dist(from, end), r]] } };
   }
   const far = s.aim === 'spot' ? Math.min(range, dist(me, at) + s.past) : range, end = d => ({ ...inArena(ahead(d).x, ahead(d).y, 20), r });          // Olaf's axe comes down behind the cursor
   const gate = s.wide && g.things.find(o => o.owner === me && o.look === 'gate'), fast = gate && Array.from({ length: range / 20 }, (_, n) => ahead(n * 20)).some(p => covers(gate.s, gate, gate.a, p));
@@ -7341,15 +8417,18 @@ function swept(parts, flat) {
   return { lines: [[...half, ...half.reverse().map(([x, y]) => [x, -y])]] };
 }
 
-// Where a push takes them from where they are now: the way there and a faint circle at its end. Both are strong and golden if a wall stops them, then it does more
-function drawPush(s, me, color) {
-  const foe = lastSeen(me.foe), { x, y, r, stopped } = pushed(foe, angle(me, foe), s.push), from = spot(foe), to = spot({ x, y });
-  ctx.save();
-  ctx.strokeStyle = ctx.fillStyle = stopped ? GOLD : color; ctx.lineCap = 'round'; ctx.lineWidth = stopped ? 4 : 2; ctx.globalAlpha = stopped ? .95 : .4;
-  ctx.setLineDash([9, 9]); line(ctx, from.x, from.y, to.x, to.y); ctx.setLineDash([]);
-  circle(ctx, to.x, to.y, r / PX); ctx.stroke();
-  if (stopped) { ctx.globalAlpha = .3; ctx.fill(); }
-  ctx.restore();
+// Where a push takes them from where they are now: the way there and a faint circle at its end. Both are strong and golden if a wall stops them and does more then
+// at: the place it throws them away from, if that isn't me. Only whoever would be hit there flies
+function drawPush(s, me, color, at) {
+  for (const foe of at ? bodies(me.foe).filter(f => !lost(f) && covers(s, at, 0, f)) : [lastSeen(me.foe)]) {
+    const { x, y, r, stopped } = pushed(foe, at ? outward(at, foe, me) : angle(me, foe), s.push), from = spot(foe), to = spot({ x, y }), gold = stopped && s.slam;
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = gold ? GOLD : color; ctx.lineCap = 'round'; ctx.lineWidth = gold ? 4 : at ? 3 : 2; ctx.globalAlpha = gold ? .95 : at ? .8 : .4;
+    ctx.setLineDash([9, 9]); line(ctx, from.x, from.y, to.x, to.y); ctx.setLineDash([]);
+    circle(ctx, to.x, to.y, r / PX); ctx.stroke();
+    if (gold) { ctx.globalAlpha = .3; ctx.fill(); }
+    ctx.restore();
+  }
 }
 
 // Where a cast goes: at the enemy, at a place, or in a direction.
@@ -7359,17 +8438,18 @@ function drawCast(s, me, a, at, color, fill) {
   else if (s.aim === 'target') { put({ r: foe.r }, lastSeen(foe)); if (s.push) drawPush(s, me, color); }
   else if (s.runs) put(swept([[s.runs - foe.r, s.w]], true), at);
   else if (travels(s)) {
-    const to = s.aim === 'spot' ? angle(me, at) : a, { parts, burst, bent } = flight(s, me, to, at);
-    put(swept(parts, s.cast), me, to); if (burst) put({ r: burst.r }, burst); if (bent) put(swept(bent.parts), bent, bent.a);
+    const to = s.aim === 'spot' ? angle(me, at) : a, { start = me, parts, burst, bent } = flight(s, me, to, at);
+    put(swept(parts, s.cast), start, to); if (burst) put({ r: burst.r }, burst); if (bent) put(swept(bent.parts), bent, bent.a);
   }
-  else if (s.aim === 'spot') put(s.half ? { range: s.deep, w: s.half, both: true } : { r: s.r ? size(s, me) : me.r }, at);
+  else if (s.aim === 'spot') { put(s.half ? { range: s.deep, w: s.half, both: true } : { r: s.r ? size(s, me) : me.r }, at); if (s.push) drawPush(s, me, color, at); }
   else put(circular(s) ? { ...s, r: size(s, me) } : s);
 }
 // Around someone, being in the circle always means with the middle. So one that counts to the edge of a body is drawn as much bigger.
 const size = ({ r, edge }, { foe }) => edge ? r + foe.r : r;
 
 const DOOM = '#ff9d5c';                                     // whoever has less health than up to here is dead, see doom() in the sim block
-const LABELS = [['air', 'Airborne'], ['stun', 'Stunned'], ['pin', 'Suppressed'], ['root', 'Rooted'], ['hush', 'Silenced'], ['blind', 'Blinded'], ['parry', 'Parry'], ['evade', 'Dodging'], ['immune', 'Unstoppable'], ['stealth', 'Invisible'], ['slow', 'Slowed']];
+const LABELS = [['air', 'Airborne'], ['stun', 'Stunned'], ['pin', 'Suppressed'], ['fear', 'Feared'], ['root', 'Rooted'], ['hush', 'Silenced'], ['blind', 'Blinded'], ['parry', 'Parry'], ['evade', 'Dodging'], ['immune', 'Unstoppable'], ['stealth', 'Invisible'], ['slow', 'Slowed'], ['zombie', 'Dying']];
+const tint = f => f.fx.zombie ? GREY : TEAM[f.side];        // of a health bar: grey if they're dead already and only fight on
 // a ring around the body while they have an effect, only the first of these: [effect, color, width, how much of it there has to be]
 const AURAS = [['parry', '#ffe08a', 4], ['evade', '#ffe08a', 4], ['dance', '#ff9db4', 4], ['twofold', '#8ff0e0', 7, 2], ['shield', '#eef4fb', 4], ['courage', '#8fb0ff', 4],
   ['cripple', '#ffb27a', 3], ['empower', '#ffd98a', 3], ['precise', '#8ff0e0', 3], ['twofold', '#8ff0e0', 3], ['strike', '#ffd98a', 3], ['hyper', '#8fe9ff', 3], ['strong', '#ffd98a', 3], ['predator', '#c8ec8a', 3], ['knuckle', '#f0b64c', 3],
@@ -7403,10 +8483,10 @@ const copied = f => f.real && !(set.mode === 'play' && f.side === 1 && !g.winner
 function drawFighter(f) {
   const { x, y, r, face } = px(f);
   const pose = f.c.ranged ? 0 : f.windup ? -.9 * (1 - f.windup.t / f.windup.T) : f.swing * 5;
-  const air = f.fx.air ? Math.min(1, f.fx.air.t * 6) : f.dash && f.dash.carried ? 1 : 0;
+  const air = f.fx.air ? Math.min(1, f.fx.air.t * 6) : f.dash && (f.dash.carried || f.dash.high) ? 1 : 0;
   ctx.save();
   ctx.translate(x, y);
-  ctx.globalAlpha = f.hp <= 0 || (f.fx.ghost && !f.fx.ghost.den) ? .25 : canSee(f) && !copied(f) ? 1 : .5;      // half there: the enemy doesn't see them
+  ctx.globalAlpha = f.hp <= 0 || (f.fx.ghost && !f.fx.ghost.den && !f.fx.ghost.v) ? .25 : canSee(f) && !copied(f) ? 1 : .5;      // half there: the enemy doesn't see them
   if (air) { circle(ctx, 0, 0, r); ctx.fillStyle = '#0008'; ctx.fill(); ctx.translate(0, -34 * air); }
   ctx.rotate(face);
   const dots = f.c.pips && f.c.pips(f);
@@ -7428,10 +8508,10 @@ function drawFighter(f) {
   ctx.restore();
 
   const k = sturdy(), w = 72 * k, mid = pad ? clamp(x, w / 2 + 2, wide - w / 2 - 2) : x, left = mid - w / 2, top = Math.max(20 * k, y - r - 24 * k - 34 * air);      // on a phone they'd often stick out at the side
-  const label = barred(f) && !lost(f.foe) ? ['ghost', 'Immune'] : LABELS.find(l => f.fx[l[0]]), bars = barsOf(f), low = top + (12 + 4 * Math.max(1, bars.length)) * k;
+  const label = barred(f) && !lost(f.foe) ? ['ghost', 'Immune'] : amount(f, 'ghost') ? ['ghost', 'Stasis'] : LABELS.find(l => f.fx[l[0]]), bars = barsOf(f), low = top + (12 + 4 * Math.max(1, bars.length)) * k;
   ctx.fillStyle = '#000b'; ctx.fillRect(left - 1, top - 1, w + 2, 7 * k + 2);
   ctx.fillStyle = '#f3d27a'; ctx.fillRect(left, top, w * f.lag / f.max, 7 * k);
-  ctx.fillStyle = TEAM[f.side]; ctx.fillRect(left, top, w * f.hp / f.max, 7 * k);
+  ctx.fillStyle = tint(f); ctx.fillRect(left, top, w * f.hp / f.max, 7 * k);
   if (f.foe.fx.unbound) { const n = Math.min(f.hp, f.foe.stored); ctx.fillStyle = '#0009'; ctx.fillRect(left + w * (f.hp - n) / f.max, top, w * n / f.max, 7 * k); }      // Yone will take this much when he's back
   const grey = greyOf(f), white = f.fx.shield ? Math.min(w, w * f.fx.shield.v / f.max) : 0, from = Math.min(w * f.hp / f.max, w - white);
   if (grey) { ctx.fillStyle = GREY; ctx.fillRect(left + from + white, top, Math.min(w * grey / f.max, w - from - white), 7 * k); }
@@ -7482,6 +8562,7 @@ function drawZone(at, r, color, left) {
 // What lies on the ground: a place where something will go off, a line that hurts whoever crosses it, or a thing. How long it stays: the thick line gets shorter.
 function drawThing(o) {
   if (o.veiled && set.mode === 'play' && o.owner.side === 1 && !g.winner) return;                   // the player isn't supposed to know
+  if (o.go && o.s && o.s.push) drawPush(o.s, o.owner, TEAM[o.owner.side], o);
   const { owner, look, a: turn, way: a = turn, t, T, r, path, go } = o, { x, y } = spot(o), color = TEAM[owner.side], tied = { body: owner, chains: owner.foe }[look];
   if (drawOwn(o, color) || (look === 'blade' && t > owner.c.skills[2].time)) return;   // Irelia's, still in the air
   if (o.s && (go ? !path : path && !o.by)) drawShape(o.s, o, a, color, go ? 1 - t / T : 0);             // with a path and nobody's cast it's for its owner, all around the line
@@ -7523,7 +8604,7 @@ function drawDash(f) {
   ctx.lineCap = 'round'; ctx.strokeStyle = ctx.fillStyle = TEAM[f.side];
   if (hook) { const to = spot(hook); ctx.lineWidth = 3; line(ctx, x, y, to.x, to.y); }
   if (d.hangs) { ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x, y, f.r / PX + 13, -TAU / 4, TAU * (d.t / d.T - .25)); ctx.stroke(); }
-  if (d.hit) { circle(ctx, x, y, (d.r + f.foe.r) / PX); ctx.globalAlpha = .3; ctx.fill(); ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.stroke(); }
+  if (d.hit) { const at = spot(nose(f, d)); circle(ctx, at.x, at.y, (d.r + f.foe.r) / PX); ctx.globalAlpha = .3; ctx.fill(); ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.stroke(); }
   ctx.restore();
 }
 
@@ -7647,7 +8728,7 @@ const tally = it => it.cd ? secs(it.cd) : !it.stacks ? '' : it.most ? `${it.stac
 
 // How a skill is doing: the form it's in, the seconds until it's ready, how much of its cooldown that is, and if something else is missing.
 function skillNow(f, i) {
-  const s = f.c.skills[i], now = form(f, i), cd = now.again ? 0 : f.cd[i];
+  const now = form(f, i), of = now.of ?? i, s = f.c.skills[of], cd = now.again ? 0 : f.cd[of];
   return { s, now, cd, left: Math.min(1, cd / s.cd) || 0,  // it can take a bit longer than its cooldown, when that starts late
     shut: !s.rank || (now.needs && !now.needs(f.foe)) || now.cost > f.mp };
 }
@@ -7699,12 +8780,12 @@ function drawRune(f, it, n) {
 function drawHud() {
   let tip = null;
   for (const f of g.fighters.map(shownAs)) {
-    f.c.skills.forEach((s, i) => {
-      const b = slotBox(f.side, i), { now, cd, left, shut } = skillNow(f, i);
-      drawBox(b, left, cd || shut ? '#2c3540' : TEAM[f.side], (aiming === i && !f.side) || other(s, now) ? 3 : 1.5);
+    f.c.skills.forEach((_, i) => {
+      const b = slotBox(f.side, i), { s, now, cd, left, shut } = skillNow(f, i), name = now.label || now.name;
+      drawBox(b, left, cd || shut ? '#2c3540' : now.tint || TEAM[f.side], (aiming === i && !f.side) || now.tint || other(s, now) ? 3 : 1.5);
       ctx.globalAlpha = s.rank ? 1 : .4;                   // not learned yet
       ctx.font = '11px system-ui, sans-serif';
-      const [top, bottom] = ctx.measureText(now.name).width > b.w - 6 ? halves(now.name) : [now.name];
+      const [top, bottom] = ctx.measureText(name).width > b.w - 6 ? halves(name) : [name];
       write(cd ? secs(cd) : KEYS[i], b.x + b.w / 2, b.y + 25, '700 22px', cd || shut ? '#95a1af' : '#fff');
       write(top, b.x + b.w / 2, b.y + (bottom ? 37 : 43), '11px', '#c4cdd7', 'center', b.w - 6);
       if (bottom) write(bottom, b.x + b.w / 2, b.y + 48, '11px', '#c4cdd7', 'center', b.w - 6);
@@ -7720,13 +8801,13 @@ function drawHud() {
     write(f.c.name + (f.brain ? ` (${f.brain.name} AI)` : ''), end, VH + 30, '600 15px', TEAM[f.side], align, w);
     const fill = (top, h, share, color) => { ctx.fillStyle = color; ctx.fillRect(f.side ? x + w * (1 - share) : x, top, w * share, h); };
     const bar = (top, h, share, color, grey) => { fill(top, h, 1, '#2c3540'); if (grey) fill(top, h, share + grey, GREY); fill(top, h, share, color); };
-    bar(VH + 39, 13, f.hp / f.max, TEAM[f.side], greyOf(f) / f.max);
+    bar(VH + 39, 13, f.hp / f.max, tint(f), greyOf(f) / f.max);
     if (f.fx.doom) { const at = w * f.fx.doom.v; fill(VH + 39, 13, f.fx.doom.v, '#000a'); ctx.fillStyle = DOOM; ctx.fillRect(f.side ? x + w - at - 1 : x + at - 1, VH + 37, 2, 17); }
     barsOf(f).forEach(([now, most, color, mark], n) => {
       bar(VH + 55 + 6 * n, 4, now / most, color);
       if (mark) { ctx.fillStyle = '#fff'; ctx.fillRect(f.side ? x + w * (1 - mark / most) - 1 : x + w * mark / most, VH + 55 + 6 * n, 1, 4); }
     });
-    write(`${Math.min(Math.ceil(f.hp), Math.round(f.max))} / ${Math.round(f.max)}`, end, VH + 74, '13px', '#c4cdd7', align);
+    write(`${Math.min(Math.ceil(f.hp), Math.round(f.max))} / ${Math.round(f.max)}`, end, VH + (barsOf(f).length > 1 ? 78 : 74), '13px', '#c4cdd7', align);
   }
   write(Math.max(0, Math.floor(g.winner ? g.endT : g.t)), VW / 2, VH + 50, '600 22px', '#95a1af');
   write(`Level ${g.fighters[0].c.level}`, VW / 2, VH + 70, '11px', '#95a1af');
@@ -7757,15 +8838,16 @@ function drawPad() {
     const f = shownAs(g.fighters[i]), buttons = !i && set.mode === 'play';       // your own skills and items are on the buttons
     const news = f.gear.filter(it => (active(it) || tally(it)) && !(buttons && it.use)).map(it =>
       `<span${active(it) ? ' class="hot"' : ''} style="--c:${it.tree ? TREES[it.tree].color : '#c4cdd7'}">${it.name}${it.cd ? ` <b>${tally(it)}</b>` : ` <i>${tally(it)}</i>`}</span>`);
-    put(box, `<div><b>${f.c.name}</b><span>${Math.min(Math.ceil(f.hp), Math.round(f.max))} / ${Math.round(f.max)}</span></div>${tube(f.hp, f.max, 'var(--team)', amount(f, 'doom') * f.max, greyOf(f))}${barsOf(f).map(o => tube(...o)).join('')}
-      ${buttons ? '' : `<div class="cds">${KEYS.map((k, n) => { const { cd, shut } = skillNow(f, n); return `<span${cd || shut ? ' class="off"' : ''}>${cd ? secs(cd) : k}</span>`; }).join('')}</div>`}${news.join('')}`);
+    put(box, `<div><b>${f.c.name}</b><span>${Math.min(Math.ceil(f.hp), Math.round(f.max))} / ${Math.round(f.max)}</span></div>${tube(f.hp, f.max, f.fx.zombie ? GREY : 'var(--team)', amount(f, 'doom') * f.max, greyOf(f))}${barsOf(f).map(o => tube(...o)).join('')}
+      ${buttons ? '' : `<div class="cds">${KEYS.map((k, n) => { const { now, cd, shut } = skillNow(f, n); return `<span${cd || shut ? ' class="off"' : now.tint ? ` style="border-color:${now.tint}"` : ''}>${cd ? secs(cd) : k}</span>`; }).join('')}</div>`}${news.join('')}`);
   });
   put(pause, `<b>${Math.max(0, Math.floor(g.winner ? g.endT : g.t))}</b>`);
   for (const b of keys.querySelectorAll('button')) {
     const [what, n] = b.dataset.k.split(' '), it = me.items[n], { s, now, cd, left: rest, shut } = skillNow(me, what === 'skill' ? n : 0);
-    const [left, big, name, off, hot] = what === 'skill' ? [rest, cd ? secs(cd) : KEYS[n], now.name, cd || shut, other(s, now) || aiming === +n]
+    const [left, big, name, off, hot] = what === 'skill' ? [rest, cd ? secs(cd) : KEYS[n], now.label || now.name, cd || shut, other(s, now) || aiming === +n]
       : [waits(it), it.cd ? secs(it.cd) : '', it.name, it.cd || it.needs === false, active(it)];
     b.className = [off && 'off', hot && 'hot'].filter(Boolean).join(' ');
+    b.style.borderColor = what === 'skill' && !off && !hot && now.tint || '';
     put(b, `<u style="height:${Math.round(left * 100)}%"></u><b>${big}</b><small>${name}</small>`);
   }
 }
@@ -7802,15 +8884,17 @@ function draw() {
   }
   if (!g.winner && set.mode === 'play' && !me.cast && inSight(me.foe)) for (let i = 0; i < 4; i++) {      // your own push, as long as it's ready and they're in reach
     const s = form(me, i);
-    if (s.push && s.aim === 'target' && dist(me, me.foe) <= s.range && ready(me, i)) drawPush(s, me, '#fff');
+    if (!s.push || !ready(me, i)) continue;
+    if (s.aim === 'target' && dist(me, me.foe) <= s.range) drawPush(s, me, '#fff');
+    if (s.aim === 'spot' && set.quick && !thumbs) { const a = angle(me, cursor), far = Math.min(dist(me, cursor), s.range); drawPush(s, me, '#fff', inArena(me.x + Math.cos(a) * far, me.y + Math.sin(a) * far, me.r)); }      // it goes off without being aimed first
   }
   if (aiming !== null) {
-    const s = form(me, aiming), to = aimedAt(), a = angle(me, to), far = clamp(dist(me, to), s.least || 0, s.range), from = px(me);
+    const s = form(me, aiming), p = aimedAt(), on = s.finds && found(me, s, p.x, p.y), to = on || p, a = angle(me, to), far = clamp(dist(me, to), s.least || 0, s.range), from = px(me);
     const [end, w] = travels(s) && s.aim === 'line' ? flight(s, me, a).parts.at(-1) : [s.range, 0];
-    circle(ctx, from.x, from.y, (end + (s.cast ? 0 : w)) / PX); ctx.strokeStyle = '#ffffff33'; ctx.stroke();
+    circle(ctx, from.x, from.y, (end + (s.cast ? 0 : w + (w && s.ahead || 0))) / PX); ctx.strokeStyle = '#ffffff33'; ctx.stroke();
     const land = far => inArena(me.x + Math.cos(a) * far, me.y + Math.sin(a) * far, me.r), at = s.halts ? pushed(me, a, far) : s.stab ? land(dist(me, land(far))) : land(far);         // a lunge at an edge gets shorter, but doesn't turn
     if (s.stab) { const { x, y } = spot(at); circle(ctx, x, y, s.stab / PX); ctx.strokeStyle = '#f29ac0'; ctx.stroke(); }       // what a stab from there would reach
-    drawCast(s, me, a, at, '#fff', .2);
+    drawCast(s, me, a, { ...at, on }, '#fff', .2);
   }
   if (playing() && !thumbs && overEnemy()) { const f = px(overEnemy()); circle(ctx, f.x, f.y, f.r + 5); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
 
@@ -7835,7 +8919,9 @@ function frame(now) {
   const dt = Math.min(.1, (now - last) / 1000);
   last = now;
   if (running && dt > 0) {
-    if (dragging) g.fighters[0].order = { type: 'move', ...inArena(cursor.x, cursor.y, g.fighters[0].r) };
+    const { dash } = g.fighters[0];
+    if (dash && dash.steer && playing() && !thumbs) dash.at = { x: cursor.x, y: cursor.y };
+    if (dragging && !(g.fighters[0].order.type === 'attack' && overEnemy())) g.fighters[0].order = { type: 'move', ...inArena(cursor.x, cursor.y, g.fighters[0].r) };
     const n = Math.ceil(dt * 120);                         // equal substeps, so motion stays smooth at any refresh rate
     for (let i = 0; i < n; i++) step(g, dt / n);
     if (g.winner && g.t - g.endT > 1.2) finish();
@@ -7871,7 +8957,9 @@ const pause = () => modal('Paused', '', !pad ? 'Hover a skill, item or rune in t
   : set.mode === 'play' ? 'Tap a skill to cast it at the enemy. Or drag from it to aim: let go to cast, drag back to cancel.' : '', 'Resume', resume);
 
 function finish() {
-  const w = g.winner, detail = `${w.c.name} won in ${Math.round(g.endT)}s with ${Math.ceil(w.hp)} health left.`;
+  const w = g.winner;
+  if (w === NOBODY) return modal('DRAW', '#c4cdd7', `Both are dead after ${Math.round(g.endT)}s.`, 'Rematch', start);
+  const detail = `${w.c.name} won in ${Math.round(g.endT)}s with ${Math.ceil(w.hp)} health left.`;
   if (set.mode === 'watch') modal(`${['Blue', 'Red'][w.side]} wins`, TEAM[w.side], detail, 'Rematch', start);
   else if (w.side === 0) modal('ENEMY FELLED', '#e8c874', detail, 'Rematch', start);
   else modal('YOU DIED', '#c0392b', detail, 'Rematch', start);
@@ -7977,8 +9065,8 @@ function statLine(i) {
 
 // The passive is number 0, then Q W E R. With two forms there are two skills on a key, and R changes the form.
 const skillOf = ({ c }, n) => n ? c.skills[n - 1] : c.passive;
-const skillText = (me, n) => [skillOf(me, n), (me.c.also || [])[n - 1]].filter(Boolean).map((s, k) =>
-  `${k ? 'After R: ' : ''}<b>${s.name}${/\w$/.test(s.name) ? '.' : ''}</b> ${s.rank === 0 ? 'Not learned at this level.' : (s.rank ? `<i>Rank ${s.rank}.</i> ` : '') + describe(s, unitOf(me.c))}`).join('<br>');
+const skillText = (me, n) => [['', skillOf(me, n)], ['After R: ', (me.c.also || [])[n - 1]], ...(skillOf(me, n).rank && skillOf(me, n).opens || []).map((s, k) => [`Then ${KEYS[k]}: `, s])].filter(([, s]) => s).map(([before, s]) =>
+  `${before}<b>${s.name}${/\w$/.test(s.name) ? '.' : ''}</b> ${s.rank === 0 ? 'Not learned at this level.' : (s.rank ? `<i>Rank ${s.rank}.</i> ` : '') + describe(s, unitOf(me.c))}`).join('<br>');
 const skillList = me => `<dl>${[0, 1, 2, 3, 4].map(n => { const off = skillOf(me, n).rank === 0 ? ' class="off"' : ''; return `<dt${off}>${KEYS[n - 1] || 'P'}</dt><dd${off}>${skillText(me, n)}</dd>`; }).join('')}</dl>`;
 
 // All of what a side's box says in short.
@@ -8139,7 +9227,7 @@ const alike = (a, b, ...what) => what.every(k => JSON.stringify(a[k]) === JSON.s
 function* bout({ pick, lv, bots, gear }, turned) {
   const order = ([a, b]) => turned ? [b, a] : [a, b], g = newGame(...order(pick), ...order(bots), lv, undefined, undefined, ...order(gear));
   while (!g.winner && g.t < LONG) { for (let n = 0; n < 30 && !g.winner; n++) step(g, 1 / 120); yield; }
-  return g.winner && { side: turned ? 1 - g.winner.side : g.winner.side, t: g.endT, left: g.winner.hp / g.winner.max };
+  return g.winner && g.winner !== NOBODY && { side: turned ? 1 - g.winner.side : g.winner.side, t: g.endT, left: g.winner.hp / g.winner.max };
 }
 
 // A few workers made of all the page's scripts but this one, for no more than half the processor. If the browser won't have them, null: the page has to do it.
@@ -8240,7 +9328,7 @@ function showRun(run) {
   run.row.classList.toggle('going', !!going);
   if (going) run.row.style.setProperty('--done', points((n - job.from) / MANY) + '%');
   run.row.innerHTML = `${side(0)}<span><p class="tug" style="background:${n ? `linear-gradient(90deg, ${stops.join(', ')})` : 'var(--line)'}"></p>${error ? 'Stopped by an error: ' + error : about}${
-    n > decided ? `<br>${commas(n - decided)} undecided after ${LONG / 60} minutes` : ''}</span>${side(1)}${run === opened ? `<div class="whole">${aboutRun(run)}</div>` : ''}`;
+    n > decided ? `<br>${commas(n - decided)} without a winner` : ''}</span>${side(1)}${run === opened ? `<div class="whole">${aboutRun(run)}</div>` : ''}`;
 }
 
 function showRuns() {
@@ -8371,9 +9459,10 @@ function touchDown(e) {
   if (what === 'pause') return pause();
   if (!playing() || (e.pointerType === 'mouse' && (!b || e.button))) return;      // a mouse has its own way to walk and attack
   const me = g.fighters[0], foe = lastSeen(me.foe);
+  if (b && aimer && !aimer.out) touchUp({ pointerId: aimer.id, type: 'pointerup' });         // a finger still rests on another skill: that press came first, and would get lost
   if (!b) { foot = e.pointerId; track(e); command('move'); }
   else if (what === 'item') useItem(g, me, +n, foe.x, foe.y);
-  else if (!me.c.skills[n].rank) return;
+  else if (!skillNow(me, +n).s.rank) return;
   else if (['self', 'target'].includes(form(me, n).aim)) castAt(+n, foe);
   else aimer = { id: e.pointerId, i: +n, left: e.clientX, top: e.clientY, x: 0, y: 0, out: false };
 }
@@ -8448,11 +9537,11 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyA') command('amove');
   else if (e.code === 'KeyS') { me.order = { type: 'hold' }; dragging = false; }
   else if (slot >= 0) useItem(g, me, slot, cursor.x, cursor.y);
-  else if (i >= 0 && me.c.skills[i].rank) {
+  else if (i >= 0 && skillNow(me, i).s.rank) {
     const s = form(me, i);
     if (s.aim === 'target') mean(nearest());
     if (set.quick || s.aim === 'self' || s.aim === 'target') { aiming = null; tryCast(g, me, i, cursor.x, cursor.y); }
-    else if (me.cd[i] < .25 || s.again) aiming = i;
+    else if (skillNow(me, i).cd < .25) aiming = i;
   }
 });
 addEventListener('blur', () => { dragging = false; });
