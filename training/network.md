@@ -8,12 +8,13 @@ all buttons, all runes and items, all places in the arena. So something new is h
     button    a skill, an attack or an item's button: its row + 16 numbers that change                                              -> 48
               ready, cooldown, in reach, how far out of reach, damage now as a share of the target's health, rank, cost, at myself, at a friend ...
     gear      for every rune and item that does something: its 4 rows x (cooling down, active, stacks, up), all added up             -> 32
-    place     a part of the arena that means something to someone, like Rengar's bushes: its kind's row + 16 numbers: who's in it, the
-              way in for me and for them, its middle, how big it is, whose it is. All places added up                                -> 32
+    place     a part of the arena that means something to someone, like Rengar's bushes or a wall that somebody has made: its kind's
+              row + 17 numbers: who's in it, the way in for me and for them, its middle, how big it is, whose it is, how long it
+              stays. All places added up                                                                                             -> 32
     set-up    the sheet (32 stats and the skills' ranks) + the champion's row + the rows of all runes and items, added up             -> 128
-    side      one of the others: 54 facts + what only his champion has + his buttons, added up + his gear. His set-up turns every
+    side      one of the others: 68 facts + what only his champion has + his buttons, added up + his gear. His set-up turns every
               one of the 96 up or down                                                                                               -> 96
-    wide      me: 109 facts + what only my champion has + my buttons, added up + my gear + the places + the others. My set-up turns
+    wide      me: 122 facts + what only my champion has + my buttons, added up + my gear + the places + the others. My set-up turns
               every one up or down                                                                                                   -> 512
     deep      one more shared layer                                                                                                  -> 384
 
@@ -33,7 +34,8 @@ all buttons, all runes and items, all places in the arena. So something new is h
 
 ## How it learns
 
-- Ten decisions a second. It sees its enemy .2 to .3 s late and can't see a quick cast before it's fired, like a person. Of someone who hides (Rengar in a bush or with his R) it only knows where they were last seen.
+- Ten decisions a second. It sees its enemy .2 to .3 s late and can't see a quick cast before it's fired, like a person. Of someone who hides (Rengar in a bush or with his R) it only knows where they were
+  last seen and how long ago. Of Wukong and his double it sees the one a person would take for him, and nothing tells it which one that is.
 - **The reward is damage dealt plus health left**, both as a share of a health bar, and nothing extra for winning. What the enemy heals back doesn't count as damage, or it would pay to let them heal.
   If nobody wins within 60 s, both pay a fifth of a health bar: keeping away from an enemy one can't beat is fine, but not for free. While it cost nothing, 6% of its fights against itself went like that after
   4 million decisions, both running round each other just out of reach. Going in first is a small disadvantage indeed: whoever had to won 47.5% (+-1.6) of 4,274 fights between those who did it most.
@@ -109,17 +111,21 @@ the other, and it copies a little worse with them. A description of the champion
 `learn.py --grow` takes a saved state and a newer page. Everything has a name (champion, rune, item, effect, skill form, fact), so it's matched by name, never by place. The names are saved
 with the network, so this also works when the network itself has got a new part since. The places in the arena were the test of that.
 
-- **What's known** keeps its weights, its description and its scale. If its code has changed, it's described again. **What's gone** is dropped.
+- **What's known** keeps its weights, its description and its scale. If it has changed, it's described again: its code, and at least a quarter of 60 fights end differently than in the page from before. Fewer than that also do when a rule
+  has changed for everybody. **What's gone** is dropped.
 - **What's new** has nothing of its own yet, new facts are new inputs with weight zero. So every fight without something new is decided as before, to the 6th digit. OpenAI Five went on like that through
   twenty changes of game and network in 10 months. They reckon 40 without it [1].
 - **Wider layers**, too: the old units stay the first ones, and nobody who was there before listens to the new ones yet. The optimizer's memory and all older versions come along. Those only play champions they know.
-- Several new champions at once share what there is, however many they are. First each of them copies his scripted bot for 1.1 million decisions, in about half of all that's played. Until he has learned from
-  10 million of his own he gets twice as many fights and twice as many places in what's learned from as the others, and he tries out more than they do: how much is counted for each champion by himself.
-  A quarter of the fights is for the third of all champions who does worst. New gear has a place in nearly a quarter of the set-ups.
-- The old network looks over its shoulder: in fights without anything new, straying from it costs something, less and less over 100 million. And every test has a line old against new.
+- Several new champions at once share what there is, however many they are. First each of them copies his scripted bot for 300,000 decisions, in most of what's played. That's enough: after half of that they
+  were as good as others after a million, about even with the scripted bots. Until he has learned from 10 million of his own he gets twice as many fights and twice as many places in what's learned from as the
+  others, and he tries out more than they do: how much is counted for each champion by himself. A quarter of the fights is for the third of all champions who does worst. New gear has a place in nearly a
+  quarter of the set-ups.
+- The old network looks over its shoulder: in fights without anything new, straying from it costs something, less and less until the new champions have learned from their 10 million, or over 100 million if
+  there are only new things. While the new ones copy, it costs four times as much, and a sixth of the fights are there for that alone: the network against itself, with everybody who was there before. The
+  scripted bots get into other situations than the network does, and among many new champions there would hardly be a fight without one. Every test has a line old against new.
 - **A button that's called like one that's known** starts as that one, whoever has it: an R that Sylas has taken from its owner.
-- **What to expect:** tried on 27 December 2026 with five new champions and wider layers after 516 million decisions. After 1.2 million copied ones the new five win 42 to 55% against the scripted bots. The old ones, who had
-  70% before, have 66 to 68% among themselves then, and 68% after 3 million more. Against the network it came from it's even, 50.1% (+-1.9%).
+- **What to expect:** tried on 27 December 2026 with 21 new champions at once, from 23 to 44, after 678 million decisions. After 3 million copied ones the new ones are about even with the scripted bots, 40 to 57%, after 5
+  million more they win 50 to 66%. Against the network it came from the old ones stay about even: 50.1%, 50.0% and 48.5% in three tests (+-1.0%).
 
 ## 2v2
 
@@ -137,10 +143,13 @@ with the network, so this also works when the network itself has got a new part 
 
 ## Size and speed
 
+- **Deciding and learning share the card**, and the card doesn't leave a piece of work before it's through. So a lesson goes there in pieces of some 40 ms, seven for each minibatch, and in between the fighters get their decisions. Before, they
+  stood still for most of every lesson. The sums are the same, to the last bit on the processor. 20,700 decisions a second instead of 17,200, each next to another training on the same card (27 December 2026, 28 champions).
 - **The shared layers** are 512 and 384 wide since 27 December 2026, twice what they were, and the judge's 512, 384 and 384. That's meant to be enough for 48 champions, so another one only brings weights of his own,
   about 38,000 with his buttons and gear. Whether it plays better nobody has seen yet. It doesn't learn slower, because study.py got faster at the same time: 54,000 a second with 48 champions, before 34,000 with 18.
-- **In the page:** 1.43 million weights with 23 champions, a byte each. That's 2.0 million characters, and index.html gets 2.6 million long, 1.04 MB zipped. With 48 champions 2.4 million weights and 3.2 million characters.
-- **One decision**, looking included (best tenth of many pieces, on a computer full of other programs): .24 ms, before the widening .13. A fight needs 20 a second, half a percent of one thread, and three on a phone
+- **In the page:** a byte for each weight, but none for a row that's empty. Every champion has room for 48 numbers of his own, which only Hwei needs, on average it's 14. So of the 2.8 million weights that 44 champions have, 1.8 million are in the page: 2.6 million characters,
+  and index.html gets about 3.5 million long, some 1.5 MB zipped. The game itself is less than a million of that.
+- **One decision**, looking included (best tenth of many pieces, on a computer full of other programs): .24 ms, before the widening .13. It takes 200,000 multiplications, however many champions there are, since only the rows of the two who fight are used. A fight needs 20 a second, half a percent of one thread, and three on a phone
   that's six times slower. How long the training takes is in README.md.
 
 ## Sources

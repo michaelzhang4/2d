@@ -59,8 +59,8 @@ const sheet = (c, id) => writtenFor(`sheet ${id}`, c, keys => {
 const pour = (id, o, s) => { writtenFor(id, s, keys => new Function('o', 's', `${keys.map(k => `o.${k} = s.${k};`).join(' ')} // ${id}`))(o, s); return o; };      // Object.assign(o, s)
 
 // ---- skills: what shared code asks of one is in its Traits, s.$, and those of the four on a sheet are in c.$ ----
-const ASKED = 'now rank again amid mid silent frees cost heavy moves cast waits walk needs lasts steady name aim range free power dmg type crit cd'.split(' ');
-const Traits = new Function(`return class { constructor(s, ${ASKED}) { this.s = s; ${ASKED.map(k => `this.${k} = ${k};`).join(' ')} this.whom = null; this.far = 0; this.how = 0; } }`)();      // the last three are for sight.js
+const ASKED = 'now of rank again amid mid silent frees cost heavy moves cast waits walk needs lasts steady name aim free power dmg type crit cd'.split(' ');
+const Traits = new Function(`return class { constructor(s, ${ASKED}) { this.s = s; ${ASKED.map(k => `this.${k} = ${k};`).join(' ')} this.whom = null; this.how = 0; } }`)();      // the last two are for sight.js
 const readers = new Map(), learners = new Map();
 function traits(id, s) {
   let read = readers.get(id);

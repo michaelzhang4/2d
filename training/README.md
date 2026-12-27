@@ -36,7 +36,7 @@ Then, in this folder, see whether everything fits together. That takes about 5 m
 
       do { python learn.py --run runs/main --page ../index.html --workers 8; if ($LASTEXITCODE) { Start-Sleep 60 } } while ($LASTEXITCODE)
 
-- **See how it's doing:** `runs/main/log.txt`. A line starting with TEST comes whenever everybody has learned from 1.1 million more decisions on average (`--test`), so every 25 million with 23 champions:
+- **See how it's doing:** `runs/main/log.txt`. A line starting with TEST comes whenever everybody has learned from 1.1 million more decisions on average (`--test`), so every 48 million with 44 champions:
   how many fights out of 100 it wins against the scripted "hard" bots, both with gear, for each champion.
   Next to it stands what it's rewarded for, damage dealt plus health left: 100 is even, 200 a perfect fight.
   It ends by itself after 1.8 billion decisions. 300 million (`--until 300e6`) is a small version.
@@ -95,7 +95,7 @@ On the first day it plays like one against one, and learns the rest from there. 
 
 Measured on 26 December 2026, next to other programs that kept all 12 threads busy: a decision costs about 160 us of processor time, Python included. 4 workers with 2 threads for all of them together made 5,600 to
 10,500 a second, and four of five are learned from. The other columns are worked out. In the last one the graphics card, an old GTX 1080, is the limit: it can decide 98,000 times and learn from that in 2.6 seconds.
-With 23 champions, their new gear and wider layers a decision costs about 200 us (27 December 2026), so the first three columns take a quarter longer. `log.txt` says after a few minutes how fast it really is.
+With 23 champions and wider layers it's 100 to 160 us (27 December 2026), and 4 workers make about 20,000 a second when each gets nearly a whole thread. With 44 it's 155 to 230 us next to other programs. `log.txt` says after a few minutes how fast it really is.
 
 - **One night** of 8 hours brings about 800 million decisions if nothing else is running, more than twice the small version, and next to other programs 140 million for every thread that it gets. The next evening it
   goes on where it was, so the good version takes three nights.

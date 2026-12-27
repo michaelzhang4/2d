@@ -22,9 +22,13 @@ function sheet(c) {
   return ordered(c);
 }`],
   // and for every fighter
-  ["  const f = { key, c, side, x, y: H / 2,", "  const f = { ...extras, key, c, side, x, y: H / 2,"],
-  ["function makeFighter(key, side, brain, level, order, gear) {", "const extras = { foe: undefined };                         // every field that any fighter has had so far\nfunction makeFighter(key, side, brain, level, order, gear) {"],
-  ["  if (gear) equip(f, gear);\n  return f;", "  if (gear) equip(f, gear);\n  for (const k in f) if (!(k in extras)) extras[k] = undefined;\n  return f;"],
+  ["  const f = { key, c, side, x, y: H / 2,", "  const f = Object.assign(new Body(), { key, c, side, x, y: H / 2,"],
+  ["vx: 0, vy: 0, pace: 0, fx: {} }, ago: 0 } : null };", "vx: 0, vy: 0, pace: 0, fx: {} }, ago: 0 } : null });"],
+  // extras: every field that a fighter can have, .5 if it's a number on all of them     Body: a class with all of that, see ALIKE     late: there are more
+  // In there V8 writes a number over the last one, while a field that has been undefined before gets a new object for each. And a fighter's place, health and cooldowns change in every step
+  ["function makeFighter(key, side, brain, level, order, gear) {",
+   "const extras = {};\nlet Body = Object;\nconst late = names => {\n  const news = names.filter(k => !(k in extras));\n  if (!news.length) return;\n  for (const k of news) extras[k] = undefined;\n  Body = new Function(`return class { constructor() { ${Object.keys(extras).map(k => `this.${k} = ${extras[k]};`).join(' ')} } }`)();\n};\nfunction makeFighter(key, side, brain, level, order, gear) {"],
+  ["  if (gear) equip(f, gear);\n  return f;", "  if (gear) equip(f, gear);\n  if (Body !== Object) late(Object.keys(f));\n  return f;"],
   // a cooldown only needs a look at the skill if something can hold it
   ["  for (let i = 0; i < 4; i++) {\n    const s = f.c.skills[i];\n    f.cd[i] = i === busy || (s.lasts && holds(f, s.lasts)) ? s.cd : Math.max(0, f.cd[i] - dt);",
    "  const { lasting } = f.c;\n  for (let i = 0; i < 4; i++) {\n    const s = lasting[i];\n    if (i === busy || (s !== null && holds(f, s.lasts))) f.cd[i] = f.c.skills[i].cd; else if (f.cd[i] > 0) f.cd[i] = Math.max(0, f.cd[i] - dt);"],
@@ -35,9 +39,18 @@ function sheet(c) {
   // a step. The health bar's slow part is only for the picture
   ["  for (const f of g.fighters) f.lag += (f.hp - f.lag) * Math.min(1, dt * 5);\n", ""],
   ["  for (const f of Math.random() < .5 ? g.fighters : [b, a]) if (f.hp > 0) {", "  for (let n = 0, first = Math.random() < .5; n < 2; n++) { const f = first === !n ? a : b; if (f.hp <= 0) continue;"],
+  // a double, see double() in the page: a fighter like the others, with gear and sheet of its own
+  ["  const d = { ...me, real: me,", "  const d = Object.assign(new Body(), me, { real: me,"],
+  ["[k, { ...e, end: null, r: 0 }])) };", "[k, { ...e, end: null, r: 0 }])) });"],
+  ["  d.hooks = hooksOf(d.items.filter(Boolean));\n", "  d.hooks = hooksOf(d.items.filter(Boolean));\n  d.live = d.gear.filter(it => it.use || HOOKS.some(h => it[h]));\n"],
 ];
-// Goes after everything else: one fighter of each champion, so that all layouts are known before the first fight.
-const ALIKE = 'for (let n = 0; n < 2; n++) for (const k of ORDER) for (const lv of FIGHTS) makeFighter(k, 0, null, lv, undefined, { runes: [], items: [] });';
+// Goes after everything else: one fighter of each champion, so that all of them have one layout from the first fight on, whoever fights. Everything a step does gets slower for everybody as soon as there are several.
+// So what somebody only gets during a fight has to be in there as well: a double's fields, and whatever any code writes on `me`. play.js has some more.
+const ALIKE = code => `{
+  const some = () => ORDER.flatMap(k => FIGHTS.map(lv => makeFighter(k, 0, null, lv, undefined, { runes: [], items: [] }))), all = some();
+  for (const f of all) for (const k in f) if (!(k in extras)) extras[k] = all.every(f => typeof f[k] === 'number') ? .5 : undefined;
+  late(${JSON.stringify([...new Set(['foe', 'share', 'time', 't', 'since', ...[...code.matchAll(/\bme\.(\w+) [-+*|&?]*=(?!=)/g)].map(m => m[1])])])}); some(); some();
+}`;
 
 // The second round, only for playing (play.js): describe.js signs the champions' code as it is after the first one. Four fifths of a step went to the JavaScript engine's own helpers,
 // most of all for effects: an object whose keys come and go is slow to read, to list and to delete from. So every effect gets a place that stays, and fx.$on lists those that are there,
@@ -71,6 +84,12 @@ const FASTER = [
    "  const { less } = f.hooks;\n  for (let i = 0; i < less.length; i++) hit.dmg *= 1 - (less.runs[i].call(less[i], g, f, me, hit) || 0);"],
   ["const hooksOf = gear => Object.fromEntries(HOOKS.map(h => [h, gear.filter(it => it[h])]))",
    "const hooksOf = gear => Object.fromEntries(HOOKS.map(h => { const l = gear.filter(it => it[h]); l.runs = l.map(it => it[h]); return [h, l]; }))"],
+  // a double. The first one has to come before copyOf() goes
+  ["[it, Object.assign(copyOf(d, Object.getPrototypeOf(it)), it)]", "[it, (({ $, seen, ...own }) => Object.assign(copyOf(d, Object.getPrototypeOf(it)), own))(it)]"],
+  ["  d.live = d.gear.filter(it => it.use || HOOKS.some(h => it[h]));\n",
+   "  d.live = d.gear.filter(it => it.use || HOOKS.some(h => it[h])).map(it => it.$); d.worn = d.gear.map(it => it.$); d.derives = d.worn.some(s => s.derived);\n  d.c.$ = d.c.skills.map((s, i) => traits(d.key + i, s)); d.c.firm = d.c.$.filter(s => s.steady); d.c.seen = null;\n"],
+  ["fx: Object.fromEntries(Object.entries(me.fx).map(([k, e]) => [k, { ...e, end: null, r: 0 }])) });",
+   "fx: new Effects() });\n  for (const e of me.fx.$on) put(d.fx, e.$, Object.assign(new Effect(e.t, e.v, e.fade, e.$), e, { end: null, r: 0 }));"],
   // gear
   ["function copyOf(me, entry) {\n  const it = Object.assign(Object.create(entry), { cd: 0, on: 0, stacks: 0, up: false, seen: new WeakMap() });\n  for (const k in entry) if (typeof entry[k] === 'function' && ![...HOOKS, 'setup', 'use', 'when'].includes(k)) Object.defineProperty(it, k, { get: () => entry[k](me, it) });\n  return it;\n}\n",
    ""],
@@ -93,8 +112,8 @@ const FASTER = [
    "  if (old.plus && old.form === me.c.form) for (let i = 0, { skills, $ } = me.c; i < 4; i++) if (old.skills[i].name === skills[i].name) { skills[i] = pour(me.key + i, old.skills[i], skills[i]); $[i] = traits(me.key + i, skills[i]); }"],
   ["at = k => (...n) => n[Math.max(1, have[k]) - 1];",
    "at = k => { const r = Math.max(1, have[k]); return (a, b, c, d, e, f) => r === 1 ? a : r === 2 ? b : r === 3 ? c : r === 4 ? d : r === 5 ? e : f; };"],
-  ["  [...c.skills, ...(c.also || [])].forEach((s, n) => { const i = n % 4; s.rank = s.rank || rank('QWER'[i]); if (!s.fixed) s.cd *= 100 / (100 + Math.min(500, x.ah + (i < 3 ? x.bh : x.uh))); });",
-   "  const study = from => (s, i) => learn(key + (from + i), s, rank('QWER'[i]), x.ah + (i < 3 ? x.bh : x.uh));\n  c.$ = c.skills.map(study(0)); if (c.also) c.also.forEach(study(4));"],
+  ["  [...c.skills, ...(c.also || [])].forEach((s, n) => { const i = n % 4; s.rank = s.rank || rank('QWER'[i]); if (!s.fixed) s.cd *= 100 / (100 + Math.min(500, x.ah + (i < 3 || s.ult === false ? x.bh : x.uh))); });",
+   "  const study = from => (s, i) => learn(key + (from + i), s, rank('QWER'[i]), x.ah + (i < 3 || s.ult === false ? x.bh : x.uh));\n  c.$ = c.skills.map(study(0)); if (c.also) c.also.forEach(study(4));"],
   ["  c.lasting = c.skills.map(s => s.lasts ? s : null);\n  const same = sheet(c);",
    "  c.lasting = c.$.map(s => s.lasts || null); c.firm = c.$.filter(s => s.steady); c.seen = null;\n  const same = sheet(c, key + x.form);"],
   ["const layout = new Set();\nlet ordered = null;\nfunction sheet(c) {\n  let news = !ordered;\n  for (const k in c) if (!layout.has(k)) { layout.add(k); news = true; }\n  if (news) ordered = new Function('c', 'return { ' + [...layout].map(k => k + ': c.' + k).join(', ') + ' };');\n  return ordered(c);\n}\n",
@@ -104,10 +123,10 @@ const FASTER = [
    "  const { lasting, $: all } = f.c;\n  for (let i = 0; i < 4; i++) {\n    const what = lasting[i];\n    if (i === busy || (what !== null && holds(f, what))) f.cd[i] = all[i].cd;"],
   ["const form = (f, i) => { const s = f.c.skills[i]; return s.now && s.now(f) || s; };",
    "const form = (f, i) => formed(f, i).s;"],
-  ["const free = (f, i, cd = f.cd[i], cast = f.cast) => {\n  const s = form(f, i);\n  if (!f.c.skills[i].rank ",
-   "const free = (f, i, cd = f.cd[i], cast = f.cast) => freed(f, i, formed(f, i), cd, cast);\nconst freed = (f, i, s, cd, cast) => {\n  if (!f.c.$[i].rank "],
+  ["const free = (f, i, cd, cast = f.cast) => {\n  const s = form(f, i), of = s.of ?? i;\n  if (!f.c.skills[of].rank ",
+   "const free = (f, i, cd, cast = f.cast) => freed(f, i, formed(f, i), cd, cast);\nconst freed = (f, i, s, cd, cast) => {\n  const of = s.of ?? i;\n  if (!f.c.$[of].rank "],
   ["const ready = (f, i) => { const { needs } = form(f, i); return free(f, i) && (!needs || !!needs(f.foe)); };",
-   "const ready = (f, i) => { const s = formed(f, i), { needs } = s; return freed(f, i, s, f.cd[i], f.cast) && (!needs || !!needs(f.foe)); };"],
+   "const ready = (f, i) => { const s = formed(f, i), { needs } = s; return freed(f, i, s, undefined, f.cast) && (!needs || !!needs(f.foe)); };"],
   ["const steady = f => f.windup && f.c.skills.find(s => holds(f, s.steady));",
    "const steady = f => { if (f.windup) for (const s of f.c.firm) if (holds(f, s.steady)) return s.s; return null; };"],
   ["Object.values(fx).some(e => e.shut)", "fx.$on.some(e => e.shut)"],
@@ -116,19 +135,21 @@ const FASTER = [
   ["Object.assign(Object.create(me.foe), old, { x: b.spot.x, y: b.spot.y })", "new Remembered(me.foe, old, b.spot.x, b.spot.y)"],
 ];
 // For all blocks of the page: whoever deletes an effect, sets one without give() or goes through all of them
-const everywhere = code => code
-  .replace(/delete ((?:\w+\.)*fx)\.(\w+)/g, "drop($1, '$2')").replace(/delete ((?:\w+\.)*fx)\[(\w+)\]/g, 'drop($1, $2)')
-  .replace(/((?:\w+\.)+fx)\.(\w+) = (?=[^=])/g, "into($1, '$2').is = ").replace(/((?:\w+\.)+fx)\[(\w+)\] = (?=[^=])/g, 'into($1, $2).is = ')
+const everywhere = code => all(code
+  .replace(/delete ((?:\w+\.)*fx)\.(\w+)/g, "drop($1, '$2')").replace(/delete ((?:\w+\.)*fx)\[((?:[^[\]]|\[[^[\]]*\])+)\]/g, 'drop($1, $2)')
+  .replace(/((?:\w+\.)+fx)\.(\w+) = (?=[^=])/g, "into($1, '$2').is = ").replace(/((?:\w+\.)+fx)\[((?:[^[\]]|\[[^[\]]*\])+)\] = (?=[^=])/g, 'into($1, $2).is = ')
   .replace(/for \(const (\w+) in ((?:\w+\.)*fx)\)/g, 'for (const $1 of namesOf($2))').replace(/Object\.values\(((?:\w+\.)*fx)\)/g, '$1.$on.slice()')
-  .replace(/Object\.assign\(Object\.create\(f\), P\)/g, 'new Placed(f, P, P.x, P.y)')
+  .replace(/Object\.assign\(Object\.create\(f\), P\)/g, 'new Placed(f, P, P.x, P.y)').replace(/Object\.create\(me, \{ c: \{ value: c \} \}\)/g, 'new Dressed(me, { c })')
   // Helpers that meet all kinds of objects: put where they're called, so that each place only sees its own
   .replace(/\b(tell|total)\((\w+(?:\.\w+)*), '(\w+)'/g, '$1($2, $2.hooks.$3').replace(/\bamount\((\w+(?:\.\w+)*), '(\w+)'\)/g, 'strength($1.fx.$2)')
   .replace(/(?<![\w.])dist\((\w+(?:\.\w+)*), (\w+(?:\.\w+)*)\)/g, 'hypot($1.x - $2.x, $1.y - $2.y)').replace(/(?<![\w.])angle\((\w+(?:\.\w+)*), (\w+(?:\.\w+)*)\)/g, 'Math.atan2($2.y - $1.y, $2.x - $1.x)')
   .replace("['stun', 'air', 'pin', 'fear', 'charm', 'taunt'].some(k => fx[k] && held(fx[k].t))", ['stun', 'air', 'pin', 'fear', 'charm', 'taunt'].map(k => `(fx.${k} && held(fx.${k}.t))`).join(' || '))
-  .replace(/Math\.hypot\(/g, (m, at, all) => { let depth = 0, commas = 0; for (let i = at + m.length; i < all.length; i++) { const c = all[i]; if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) { if (!depth) break; depth--; } else if (c === ',' && !depth) commas++; } return commas === 1 ? 'hypot(' : m; });
-// After ALIKE, when all fields of a fighter are known: him with some things as they were, or somewhere else, and everything else as it is
+  .replace(/Math\.hypot\(/g, (m, at, all) => { let depth = 0, commas = 0; for (let i = at + m.length; i < all.length; i++) { const c = all[i]; if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) { if (!depth) break; depth--; } else if (c === ',' && !depth) commas++; } return commas === 1 ? 'hypot(' : m; }));
+const all = code => { const odd = code.match(/(?:delete [^;]*\bfx[.[]|\w\.fx\[[^;=]*\] = [^=]).*/); if (odd) throw Error(`fast.js doesn't know this way to end or set an effect: ${odd[0].trim().slice(0, 200)}`); return code; };
+// After ALIKE, when all fields of a fighter are known: him with some things as they were, somewhere else, or with another sheet, and everything else as it is. Object.create(f) would give him a layout of his own
 const GHOSTS = `{
   const like = own => new Function(\`return class { constructor(f, o, x, y) { this.$f = f; \${own.map(k => \`this.\${k} = \${k === 'x' || k === 'y' ? k : 'o.' + k};\`).join(' ')} } \${Object.keys(extras).filter(k => !own.includes(k)).map(k => \`get \${k}() { return this.$f.\${k}; }\`).join(' ')} }\`)();
-  Remembered = like(['t', 'x', 'y', 'vx', 'vy', 'pace', 'hp', 'gone', 'fx', 'hangs', 'sides', 'zone']); Placed = like(['x', 'y', 'r']);
+  Remembered = function (f, o, x, y) { Remembered = like([...new Set([...Object.keys(o), 'legs'])]); return new Remembered(f, o, x, y); };      // whatever recall() writes down. Only Urgot has legs
+  Placed = like(['x', 'y', 'r']); Dressed = like(['c']);
 }`;
 module.exports = { FAST, FASTER, EFFECTS, GHOSTS, everywhere, ALIKE };

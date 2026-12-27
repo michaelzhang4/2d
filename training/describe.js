@@ -3,7 +3,7 @@
 // once with the thing and once without, and what's different is written down. Nobody writes a list, nothing here knows a name.
 //   node describe.js page.html eyes.json about.json [an older about.json, or -] [the page it's from, or -] [champion files ...]        or from other scripts: describe(file, eyes, old, before, champs)
 //   node describe.js signs page.html [champion files ...]        only the hashes of everything's code, to see what has changed
-//   -> { probes: [champions used for trying things out], gear, button: { names: [what each number is], rows: { name: [numbers] } }, signs: { gear, who: { name: its code, as a hash } }, same: [whose code has changed, but not the fights] }
+//   -> { probes: [champions used for trying things out], gear, button: { names: [what each number is], rows: { name: [numbers] } }, signs: { gear, who: { name: its code, as a hash } }, same: [whose code has changed, but hardly the fights] }
 // old: what's described already and hasn't changed since keeps its numbers, or the network would decide differently about it. With the page from then it's fights that count and not the code
 const fs = require('fs'), crypto = require('crypto'), world = require('./world.js'), { bots } = require('./weights.js');
 const round = v => Math.round(v * 1e4) / 1e4, mean = l => l.reduce((a, b) => a + b, 0) / (l.length || 1);
@@ -13,7 +13,8 @@ const DT = 1 / 60;
 
 const signsOf = ({ GEAR, CHAMPS, BASE, SKILLS, ORDER }) => ({ gear: Object.fromEntries(Object.keys(GEAR).map(id => [id, sign(GEAR[id])])), who: Object.fromEntries(ORDER.map(k => [k, sign(CHAMPS[k], BASE[k], SKILLS[k])])) });
 
-// Does it still play the same in two versions of the page? Fights of everything that's there in both, with scripted bots and with random presses, compared to the last digit
+// Does it still play the same in two versions of the page? Fights of everything that's there in both, with scripted bots and with random presses, compared to the last digit. When a rule changes for
+// everybody, or somebody else plays differently, some of them part as well. So it's only something else once a quarter of 60 do
 function plays(w, v, what, S) {
   const kind = what in w.GEAR ? 'gear' : 'who', { FIGHTS } = v, any = l => l[Math.floor(Math.random() * l.length)], both = v.ORDER.filter(k => w.ORDER.includes(k)), fit = id => v.GEAR[id].row !== undefined || v.GEAR[id].rows ? { runes: [id], items: [] } : { runes: [], items: [id] };
   const fight = (w, [seed, a, b, lv, brain, p, q]) => {
@@ -25,11 +26,11 @@ function plays(w, v, what, S) {
     }
     return trace;
   };
-  for (let n = 0; n < 60; n++) {
+  for (let n = 0, off = 0; off < 15; n++) {
     v.seed(n + 1); const lv = kind === 'who' ? FIGHTS[n % FIGHTS.length] : FIGHTS.at(-1), a = kind === 'who' ? what : both[n % both.length], b = any(both.filter(k => k !== a)), job = [n, a, b, lv, n % 2 ? 'hard' : null, kind === 'who' ? S.meet(a, lv) : fit(what), S.meet(b, lv)];
-    if (fight(v, job) !== fight(w, job)) return false;
+    if (fight(v, job) !== fight(w, job)) off++; else if (n - off === 44) return true;
   }
-  return true;
+  return false;
 }
 
 const WANT = 'newGame, step, tryCast, useItem, usable, form, ready, span, bite, figures, speedOf, attackSpeed, reach, canTarget, helpless, dist, ORDER, CHAMPS, BASE, SKILLS, GEAR, HOOKS, STATS, FIGHTS, SHEET, RUNES, SHARDS, ITEMS';
@@ -163,6 +164,6 @@ else if (require.main === module) {
   const given = s => s && s !== '-' ? s : null, [file, from, out, old, before, ...champs] = process.argv.slice(2), t = Date.now(), eyes = JSON.parse(fs.readFileSync(from, 'utf8')), d = describe(file, eyes, given(old) && JSON.parse(fs.readFileSync(old, 'utf8')), given(before), champs);
   fs.writeFileSync(out, JSON.stringify(d));
   console.log(`${describe.fresh[0]} of ${Object.keys(d.gear.rows).length} runes and items described with ${d.gear.names.length} numbers, ${describe.fresh[1]} of ${eyes.buttons.length} buttons with ${d.button.names.length}, tried out by ${d.probes.join(', ')}. ${((Date.now() - t) / 1000).toFixed(0)} s`);
-  if (d.same.length) console.log('other code than before, but the same fights:', d.same.join(', '));
+  if (d.same.length) console.log('other code than before, but at least three quarters of the fights are the same:', d.same.join(', '));
   if (describe.rare.length) console.log('rarely or never possible in the fights:', describe.rare.join(', '));
 }

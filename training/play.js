@@ -9,12 +9,14 @@
 //     chose(j, f): somebody has decided     broken({ fight, t, error }): something in the game went wrong. That fight ends there and counts for nobody, all others go on
 //   With eyes.team 2, a fight can have two or four fighters. The game only knows two so far: what makes a fight of four and plays it on is make and step below, see duos.js
 const fs = require('fs'), path = require('path'), world = require('./world.js');
-const WANT = `newGame, step, tryCast, useItem, form, dist, angle, turn, clamp, inArena, ORDER, FIGHTS, TRAINED, RUNES, SHARDS, ITEMS, GEAR, EYES, observe, busy, act, needsAim, aimAllowed, aimPoint, trainedBrain, known, extras, partsOf, machine, DID,
+const WANT = `newGame, step, tryCast, useItem, form, dist, angle, turn, clamp, inArena, ORDER, FIGHTS, TRAINED, RUNES, SHARDS, ITEMS, GEAR, EYES, observe, busy, act, needsAim, aimAllowed, aimPoint, trainedBrain, known, partsOf, machine, DID,
   WALKS, SPOTS, AIMS, HAND, PRESS, SHEET, SITE, LIVE, STATES, ABOUT, MINE, THEIRS, KEY, HELD, LAND, SETUP, SIDE, WIDE, DEEP, HEADS, SMALL, SAYS`;
+// late: what's written on a fighter below, see fast.js
 // Hears of every skill and item that worked, whoever pressed it: that's how the network learns from the scripted bots, and how the tests count what gets used
-const MORE = `const DID = []; {
+const MORE = `late(['no', 'bot', 'eye', 'told', 'wakes', 'saw', 'pick', 'point', 'sight']);
+const DID = []; {
   const cast = tryCast, use = useItem;
-  tryCast = (g, f, i, x, y) => { const s = form(f, i), ok = cast(g, f, i, x, y); if (ok) DID.push({ g, f, n: i + 1, s, x, y }); return ok; };
+  tryCast = (g, f, i, x, y, ...more) => { const s = form(f, i), ok = cast(g, f, i, x, y, ...more); if (ok) DID.push({ g, f, n: i + 1, s, x, y }); return ok; };
   useItem = (g, f, slot, x, y) => { const ok = useItem.plain(g, f, slot, x, y); if (ok) DID.push({ g, f, n: HAND + slot, it: f.items[slot], x, y }); return ok; };
   useItem.plain = use;
 }`;
@@ -25,7 +27,6 @@ function open(file, eyes, { slow = false, ...more } = {}) {
   let w = null;
   if (!slow) try { w = get(true); } catch (e) { console.error(`The page and alike.js don't go together any more, so the game runs slower now. ${e}`); }
   if (!w || !w.faster) w = get(false);                     // or the game has changed, and world.js has said so
-  Object.assign(w.extras, { no: 0, bot: 0, eye: null, told: null, wakes: false, saw: null, pick: 0, point: 0, sight: null });      // what's written on a fighter below, see fast.js
   if (w.faster) { const off = differs(w, eyes); if (off) { console.error(`sight.js doesn't see the same as bots.js any more, so everything is seen the slow way: ${off}`); w.glance = null; } }
   return w;
 }
@@ -38,7 +39,8 @@ function differs(w, eyes, fights = eyes.who.length, looks = 20, count = {}) {
   const A = new Float32Array(4096 * eyes.team), B = new Float32Array(A.length), a = new Uint32Array(A.buffer), b = new Uint32Array(B.buffer), before = w.dice(5);
   try {
     for (let n = 0; n < fights; n++) {
-      const g = make({ lv: any(FIGHTS), all: Array.from({ length: eyes.team > 1 && Math.random() < .7 ? 4 : 2 }, (_, i) => ({ key: i ? any(who) : who[n % who.length], gear: gear(), bot: 0 })) });
+      const keys = [who[n % who.length]], many = eyes.team > 1 && Math.random() < .7 ? 4 : 2; while (keys.length < many) { const k = any(who); if (!keys.includes(k)) keys.push(k); }      // nobody fights his own kind
+      const g = make({ lv: any(FIGHTS), all: keys.map(key => ({ key, gear: gear(), bot: 0 })) });
       for (const f of g.fighters) { f.brain.next = Infinity; f.eye = w.trainedBrain(); }
       while (g.t < 0) step(g, 1 / 60);
       for (let t = 0; t < looks && !g.winner; t++) {

@@ -108,7 +108,7 @@ if state:
     for k in 'gear', 'button': now_about[k]['scale'] = dict(about[k]['scale'])
 z = size(now_eyes); bot, judge = Bot(z, told(z, now_about)).to(D), Judge(z, told(z, now_about)).to(D); per, IDS = 2 * z.team, z.ids
 opt = torch.optim.Adam([{'params': bot.parameters()}, {'params': judge.parameters()}], lr=3e-4, eps=1e-5, fused=D == 'cuda')
-YOUNG, COPY, LOYAL = 10e6, 1.1e6, 100e6                    # a champion is young until it has learned from so many decisions of its own. Before that it copies its scripted bot, so many decisions. After growing it takes that many of everybody's until the version from before doesn't count any more
+YOUNG, COPY, LOYAL = 10e6, .3e6, 100e6                     # a champion is young until it has learned from so many decisions of its own. Before that it copies its scripted bot, so many decisions. The version from before growing counts less and less until the new ones are grown up, or after that many of everybody's if there are only new things
 REWARD, SETTLE = 2, 4e6                                     # REWARD: goes up by one whenever the reward in worker.js changes. Then for SETTLE decisions only the judge learns, because what it knows is about the old one. 1 was half the damage and health, and 1 for winning
 n = {'seen': 0, 'learned': 0, 'copied': 0, 'updates': 0, 'tested': 0, 'version': 0, 'broken': 0, 'grown': 0, 'settle': 0}; pool, knew, own, best, level, fresh, elder = {}, {}, {}, {'score': -1}, {}, None, None      # pool: how often we've beaten each older version lately. knew: how many champions it knows, if that isn't all of them. own: how many decisions of its own each champion has learned from. level: how well it did in the last test, and in its best
 if growing:
@@ -124,7 +124,8 @@ if growing:
             for k, p in net.named_parameters():
                 if k in o: opt.state.setdefault(p, {'step': torch.tensor(float(state['n']['updates']), device=D)})[what] = o[k].to(D)
     # the older versions come along, too. They only play champions that they know
-    was, there = narrower(size(eyes).parts, *(len(state['bot'][f'eye.{k}.bias']) for k in ('wide', 'deep'))), os.path.join(os.path.dirname(os.path.abspath(source)), 'versions')
+    was, said, there = narrower(size(eyes).parts, *(len(state['bot'][f'eye.{k}.bias']) for k in ('wide', 'deep'))), state['names']['bot'], os.path.join(os.path.dirname(os.path.abspath(source)), 'versions')
+    was |= {k: (said[f'eye.{k}.weight'][1], *was[k][1:]) for k in ('press', 'site', 'sheet', 'side', 'wide')} | {f'{k} {x}': (l, *was[f'{k} {x}'][1:]) for k in ('mine', 'his', 'on') for x, l in zip(eyes['who'], said['eye.' + k][1])}      # inputs.js may name more things by now than they looked at
     for k in state['pool']:
         try: carry(np.fromfile(os.path.join(there, k), '<f2'), was, z.parts).tofile(at('versions', k)); pool[k] = state['pool'][k]; knew[k] = state.get('knew', {}).get(k, len(eyes['who']))
         except (OSError, ValueError) as e: say(f'version {k} stays behind: {e}')
@@ -144,7 +145,8 @@ if a.check or a.toy or a.special: a.copy = 0                # these don't start 
 if a.special: a.until = state.get('until') or n['learned'] + (10e6 if a.until == 1.8e9 else a.until)
 if fresh:                                                  # after growing: the version from before, which this one shouldn't stray from in fights without anything new or changed, or anybody who had come shortly before and was still young
     elder = Bot(z, told(z, about)).to(D); elder.load_state_dict(torch.load(at('elder.pt'), map_location='cpu', weights_only=True)); elder.requires_grad_(False)
-    news = {k: torch.tensor([i for i, x in enumerate(getattr(z, k)) if x in fresh[k] + fresh['changed'] or k == 'who' and own.get(x, 0) < YOUNG], device=D, dtype=torch.long) for k in ('who', 'gear')}; pupils = torch.tensor([z.who.index(x) for x in fresh['who']], device=D, dtype=torch.long)
+    news = [{k: torch.tensor([i for i, x in enumerate(getattr(z, k)) if x in fresh[k] or not copying and (x in fresh['changed'] or k == 'who' and own.get(x, 0) < YOUNG)], device=D, dtype=torch.long) for k in ('who', 'gear')} for copying in (False, True)]      # as long as it only copies, nobody else has anything to learn, young or not
+    pupils = torch.tensor([z.who.index(x) for x in fresh['who']], device=D, dtype=torch.long)
 say(f"{'has grown' if growing else 'goes on' if state else 'starts'}: {z.CH} champions, {z.G} runes and items, {z.B} buttons, {sum(p.numel() for p in bot.parameters()) / 1e3:.0f}k weights, judge {sum(p.numel() for p in judge.parameters()) / 1e3:.0f}k, {z.row} numbers a decision, {n['learned'] / 1e6:.1f} million learned so far")
 
 def save():
@@ -170,10 +172,11 @@ a.side = a.side or min(192, max(48, 512 // a.workers)) // z.team // a.groups * a
 if a.side % a.groups: raise SystemExit('--side has to be a multiple of --groups')
 def times():                                               # a young champion among older ones has twice as many fights and twice as many places in what's learned from. While it copies, it has nearly all of them
     young = [own.get(k, 0) < YOUNG for k in z.who]; copying = fresh and n['copied'] < a.copy; return [4 if copying and k in fresh['who'] else 2 if y and not (copying or all(young)) else 1 for k, y in zip(z.who, young)]
+def loyal(): return max(0, 1 - (sum(own.get(k, 0) for k in fresh['who']) / len(fresh['who']) / YOUNG if fresh['who'] else (n['learned'] - n['grown']) / LOYAL)) if elder else 0      # how much the version from before growing still counts, from 1 to 0
 def plan():                                                # what the fights should be like from here on: [the newest version, an older one, a scripted bot, both scripted], how likely each champion is to be in one, and to be the other one
     if a.special: return {'mix': [0, 1, 0, 0], 'who': [1] * CH, 'foes': [1] * CH, 'only': {'who': a.special[0], 'key': a.special[1], 'lv': int(a.special[2])}}
     many, gear = times(), fresh['gear'] if fresh else []
-    if n['copied'] < a.copy: return {'mix': [0, 0, 0, 1], 'who': [k in fresh['who'] or .1 for k in z.who] if fresh else many, 'foes': [1] * CH, 'only': None, 'gear': gear}
+    if n['copied'] < a.copy: return {'mix': [.2 if elder else 0, 0, 0, 1], 'who': [k in fresh['who'] or .1 for k in z.who] if fresh else many, 'foes': [1] * CH, 'only': None, 'gear': gear} | ({'old': [k not in fresh['who'] for k in z.who]} if elder else {})
     share = [.75 * m / sum(many) for m in many]            # three quarters by that, the rest for the third of them who does worst. Who's got worse gets twice as much
     if level:
         now, top = ([level.get(k, {what: 0})[what] for k in z.who] for what in ('now', 'best')); weak = sorted(range(CH), key=lambda i: now[i])[:max(1, CH // 3)]
@@ -337,7 +340,7 @@ def count(results):                                        # how often does the 
 
 def study(blocks):                                         # one lesson
     copying = n['copied'] < a.copy; settling = not copying and n['settle'] > 0; p = np.maximum(1, [own.get(k, 0) / 2.8e6 for k in z.who]); lr = 9e-4 * float(np.maximum(1 / 3, p ** -.307).mean()); warmth = np.maximum(.006, .03 * p ** -.449)      # both fall with the logarithm of what each champion has learned, to a third and a fifth by 100 million. How fast it learns is one number for all, how much it tries out has one for each
-    out, use, me, seen, steps = desk.learn(decider.kept, blocks, a.T, copying, lr, warmth, .5 * max(0, 1 - (n['learned'] - n['grown']) / LOYAL), times(), a.toy, checked if a.check else None, settling)      # after growing, it may stray from what was good before more and more
+    out, use, me, seen, steps = desk.learn(decider.kept, blocks, a.T, copying, lr, warmth, (2 if copying else .5) * loyal(), times(), a.toy, checked if a.check else None, settling)      # after growing, it may stray from what was good before more and more
     n['settle' if settling else 'learned'] += -len(use) if settling else len(use); n['seen'] += seen; n['updates'] += steps; many = np.bincount(me, minlength=CH).tolist()
     if copying: n['copied'] += sum(m for k, m in zip(z.who, many) if not fresh or k in fresh['who'])
     elif not settling: own.update({k: own.get(k, 0) + m for k, m in zip(z.who, many)})
@@ -359,12 +362,12 @@ def compare(job, weights):                                 # a test by all worke
             for c, l in r['who'].items():
                 for key, v in l.items(): out[c][key] = [p + q for p, q in zip(out[c][key], v)]
     return out
-def test():                                                # each champion against the scripted bot in pairs, with gear, by the version we have now
+def test():                                                # each champion against the scripted bot in pairs, with gear, by the version we have now. Half a win if nobody wins, as often with Sion, who can take them with him
     t = time.time(); weights, pairs = bot.floats().tobytes(), math.ceil(a.fights / 2 / a.workers); out = compare({'pairs': pairs, 'bots': [0, 'hard'], 'who': z.who, 'gear': 'meet'}, [weights])
     if out is None: return
     n['tested'] = n['learned']
     if len(out) < CH: return say('no result of the test, too much of it broke off')
-    rate = {c: v['all'][0] / v['all'][1] for c, v in out.items()}; mean = sum(rate.values()) / len(rate); late, score = (sum(v['all'][i] for v in out.values()) / sum(v['all'][1] for v in out.values()) for i in (2, 4))
+    rate = {c: (v['all'][0] + v['all'][2] / 2) / v['all'][1] for c, v in out.items()}; mean = sum(rate.values()) / len(rate); late, score = (sum(v['all'][i] for v in out.values()) / sum(v['all'][1] for v in out.values()) for i in (2, 4))
     for c in z.who: level[c] = {'now': rate[c], 'best': max(rate[c], level.get(c, {}).get('best', 0)), 'keys': {k: v for k, v in out[c].items() if k != 'all'}}
     say(f"TEST after {n['learned'] / 1e6:.3g} million: {mean:.1%} in pairs against hard, damage + health {100 * score:.0f} where 100 is even, {a.fights} fights each, undecided {late:.1%}, {time.time() - t:.0f} s |", '  '.join(f'{c} {rate[c]:.0%}' for c in z.who))
     if elder:                                              # and is it still as good at what it could do before?
@@ -393,7 +396,7 @@ try:
         try: t = time.time(); last = study(blocks); busy += time.time() - t
         except torch.OutOfMemoryError: torch.cuda.empty_cache(); say('the card is full, the learning goes on in a minute'); time.sleep(60); continue
         finally: spare.extend(blocks); inbox.put(None)
-        if elder and n['learned'] - n['grown'] > LOYAL: elder = fresh = None; desk.grown(); say('the version from before growing no longer counts')
+        if elder and not loyal(): elder = fresh = None; desk.grown(); say('the version from before growing no longer counts')
         if n['copied'] >= a.copy and n['learned'] - kept > 5e6 and not a.special: keep(); kept = n['learned']
         renew()
         if time.time() - told_ > a.tell:

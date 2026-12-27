@@ -21,7 +21,7 @@ module.exports = (w, S, { who, foes = who, pairs, bots: [ours, theirs], gear = '
     return make(0);
   }
   // Damage dealt plus health left, each as a share of a health bar, which is what the training rewards: 1 is what two equals get, 2 a perfect fight
-  const score = (g, us) => { const left = on => { const l = g.fighters.filter(f => (f.side === us) === on); return l.reduce((a, f) => a + Math.max(0, f.hp) / f.max, 0) / l.length; }; return 1 - left(false) + left(true); };
+  const score = (g, us) => { const left = on => { const l = g.fighters.filter(f => (f.side === us) === on); return l.reduce((a, f) => a + (f.fx.zombie ? 0 : Math.max(0, f.hp) / f.max), 0) / l.length; }; return 1 - left(false) + left(true); };
   function over(f, won, g) { for (const k of ['all', f.key]) { const l = (out[f.for] ||= {})[k] ||= [0, 0, 0, 0, 0]; l[0] += won === f.us; l[1]++; l[2] += won < 0; l[3] += g.t; l[4] += score(g, f.us); } }
   return { next, over, out };
 };

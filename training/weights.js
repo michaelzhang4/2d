@@ -1,6 +1,6 @@
 'use strict';
 // Weights as learn.py keeps them (best.f32: plain numbers, part after part) and as the page has them: whole numbers from -127 to 127, with a scale for each input and the biases.
-// A scale belongs to one input only, so a row that's added later doesn't change how the others are rounded.
+// A scale belongs to one input only, so a row that's added later doesn't change how the others are rounded. An empty row has the scale 0 and no numbers.
 //   node weights.js best.f32 eyes.json out.json        makes the page's from the other one
 const fs = require('fs'), path = require('path');
 // Which parts the network has and how big they are is only written down once, in bots.js
@@ -16,7 +16,7 @@ function pack(floats, eyes) {
     for (let i = 0; i < w.length; i++) q[i] = scale[i / outs | 0] ? Math.round(w[i] / scale[i / outs | 0]) : 0;
     all.push(Buffer.from(scale.buffer));
     if (bias) all.push(Buffer.from(floats.slice(o, o += outs).buffer));
-    all.push(Buffer.from(q.buffer));
+    all.push(Buffer.from(q.buffer).filter((_, i) => scale[i / outs | 0]));
   }
   if (o !== floats.length) throw Error(`${floats.length} numbers don't fit ${o}`);
   const { who, ...rest } = eyes;
@@ -27,8 +27,9 @@ function unpack({ eyes, data }, who) {
   const raw = new Uint8Array(Buffer.from(data, 'base64')), out = [], floats = n => new Float32Array(raw.slice(at, at += n * 4).buffer);
   let at = 0;
   for (const [, ins, outs, bias] of partsOf({ who, ...eyes })) {
-    const scale = floats(ins), b = bias ? floats(outs) : [], q = new Int8Array(raw.buffer, at, ins * outs);
-    out.push(Float32Array.from(q, (v, i) => v * scale[i / outs | 0]), b); at += q.length;
+    const scale = floats(ins), b = bias ? floats(outs) : [], w = new Float32Array(ins * outs);
+    for (let i = 0; i < w.length; i++) if (scale[i / outs | 0]) w[i] = (raw[at++] << 24 >> 24) * scale[i / outs | 0];
+    out.push(w, b);
   }
   return join(out);
 }

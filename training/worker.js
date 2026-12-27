@@ -56,7 +56,8 @@ const draw = weights => { let r = Math.random() * weights.reduce((a, b) => a + b
 const known = p => { if (p.gear) p.gear = p.gear.filter(id => w.GEAR[id]); return p; };
 known(plan);
 function next() {
-  const { mix, who, foes, only, gear } = plan, news = gear && gear.length && Math.random() < .44 ? any(gear) : null, lv = only ? only.lv || any(w.FIGHTS) : news ? any(S.levels(news)) : any(w.FIGHTS), kind = draw(mix);
+  const { mix, only, gear, old } = plan, news = gear && gear.length && Math.random() < .44 ? any(gear) : null, lv = only ? only.lv || any(w.FIGHTS) : news ? any(S.levels(news)) : any(w.FIGHTS), kind = draw(mix);
+  const [who, foes] = old && !kind ? [old, old] : [plan.who, plan.foes];      // old: whom the newest version plays against itself, if that's not everybody
   const nos = [only ? eyes.who.indexOf(only.who) : draw(who)], many = eyes.team > 1 && Math.random() < 2 / 3 ? 4 : 2;      // the rest stays one against one, so that it isn't forgotten
   while (nos.length < many) nos.push(draw(foes.map((v, n) => nos.includes(n) ? 0 : v)));      // no mirrors: every champion only once in a fight
   const olds = kind === 1 ? knows.flatMap((n, v) => v && nos.every(no => no < n) ? [v] : []) : [], theirs = kind > 1 ? 'hard' : olds.length ? any(olds) : 0, ours = kind === 3 ? 'hard' : 0;      // an older version only plays those it knows. If there's none, the newest one plays itself
@@ -70,7 +71,7 @@ const done = (f, won, g) => { results.push({ all: g.fighters.map((o, i) => [o.ke
 
 // ---- playing ----
 const games = Array.from({ length: groups }, () => Array(size).fill(null)), health = new Float64Array(per);
-const left = f => Math.max(0, f.hp) / f.max, share = (g, side) => { let n = 0, all = 0; for (const f of g.fighters) if (f.side === side) { n++; all += left(f); } return all / n; };      // of someone's health, and of a side's
+const left = f => f.fx.zombie ? 0 : Math.max(0, f.hp) / f.max, share = (g, side) => { let n = 0, all = 0; for (const f of g.fighters) if (f.side === side) { n++; all += left(f); } return all / n; };      // of someone's health, and of a side's. Whoever is dead and fights on for a while has none
 // They do what they've been told, and the fight goes on until the next decision. Returns whether it goes on after that
 function live(g, j, said) {
   const { fighters } = g, a = share(g, 0), b = share(g, 1);      // before anybody presses: a skill without a cast time hits and heals at that very moment
