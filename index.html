@@ -4823,13 +4823,12 @@ champion('akali', {
   kit: ({ level, ad, bonus, ap, atQ, atW, atE, atR }) => {
     const grows = (...v) => v[[6, 11, 16].filter(l => level >= l).length];
     const p = { name: "Assassin's Mark", r: 500, off: 120, keep: 4, run: 2, haste: grows(.3, .4, .5, .6), time: 4, far: 125, dmg: (level < 8 ? 32 + 3 * level : level < 14 ? 53 + 9 * (level - 7) : 107 + 15 * (level - 13)) + .6 * bonus + .55 * ap,
-      desc: "A skill that hits draws a ring around the enemy that only you see. Leave it within {keep}s: your next attack in {time}s reaches {far} further, deals {dmg} extra magic damage and can't be stopped. You're {haste%} faster on the way out, and then back towards them." };
+      desc: "A skill that hits draws a ring around the enemy that only you see, unless one is still there. Leave it within {keep}s: your next attack in {time}s reaches {far} further, deals {dmg} extra magic damage and can't be stopped. You're {haste%} faster on the way out, and then back towards them." };
 
     const mine = (g, me, look) => g.things.find(o => o.owner === me && o.look === look), remove = (g, it) => { g.things = g.things.filter(o => o !== it); };
     const ring = (g, me, foe) => {
-      if (me.fx.kama) return;
+      if (me.fx.kama || mine(g, me, 'circlet')) return;    // a hit doesn't renew the old one: she has to leave it, or it has to run out
       const a = angle(foe, me);
-      remove(g, mine(g, me, 'circlet'));
       lay(g, me, { look: 'circlet', x: foe.x + Math.cos(a) * p.off, y: foe.y + Math.sin(a) * p.off, r: p.r, t: p.keep, veiled: true });
       give(me, 'slip', p.run);
     };
@@ -4926,7 +4925,7 @@ champion('akali', {
         if (about && dist(me, about) > about.r) { remove(g, about); delete fx.slip; give(me, 'chase', p.run); give(me, 'kama', p.time); }
         const fast = amount(me, 'vapor') + ((fx.slip && about && towards(about) <= 0) || (fx.chase && canSee(foe) && towards(foe) >= 0) ? p.haste : 0);
         if (fast) give(me, 'haste', .1, fast); else delete fx.haste;
-        const den = !me.dash && !fx.spotted && shelter(g, me);
+        const den = !me.dash?.open && !fx.spotted && shelter(g, me);      // all her own dashes are open. Being knocked away, pulled or carried is none of them, so that doesn't show her
         if (den) hide(me, den.t); else delete fx.stealth;
       },
       far: me => me.fx.kama ? p.far : 0,
