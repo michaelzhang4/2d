@@ -17,6 +17,8 @@
   #modal { background: rgba(8, 10, 13, .75); text-align: center; }
   h1, h2, p, dl, dd { margin: 0; }
   h1 { font-size: 28px; font-weight: 600; }
+  #menu.watch .hides { display: none; }
+  #modal .hides { padding: 9px 12px; }
   #headline { font-size: min(60px, 9vw); font-weight: 500; letter-spacing: .06em; }
   h2 { font-size: 16px; font-weight: 600; }
   p { color: var(--dim); }
@@ -368,6 +370,7 @@
     <div class="seg" data-set="mode"><button data-v="play">You vs AI</button><button data-v="watch">AI vs AI</button></div>
     <div class="seg" data-set="lv"><button data-v="1">Level 1</button><button data-v="2">2</button><button data-v="3">3</button><button data-v="6">6</button><button data-v="9">9</button></div>
     <label><input type="checkbox" id="quick" checked> Quick cast</label>
+    <label class="hides"><input type="checkbox" autocomplete="off"> Hide enemy cooldowns</label>
     <button id="more"></button>
   </div>
   <div class="sides"><section id="side0"><div class="bar"></div><div class="chosen"></div></section><section id="side1"><div class="bar"></div><div class="chosen"></div></section></div>
@@ -387,6 +390,7 @@
 <div id="modal" class="screen" hidden>
   <h1 id="headline"></h1>
   <p id="detail"></p>
+  <label class="hides"><input type="checkbox" autocomplete="off"> Hide enemy cooldowns</label>
   <div class="options"><button id="primary" class="go"></button><button id="back">Change champions or set-ups</button></div>
 </div>
 
@@ -10496,7 +10500,7 @@ const VW = 1050, VH = 550;                                 // the arena on the s
 let itemRow = 0, runeRow = 0;                              // how much taller the HUD strip under it is, when there are items or runes to show
 const fullH = () => VH + 90 + itemRow + runeRow;
 const view = $('view'), ctx = view.getContext('2d');
-const set = { mode: 'play', level: 'normal', blue: 'trained', lv: '9', quick: true, pick: ['yasuo', 'zed'] };
+const set = { mode: 'play', level: 'normal', blue: 'trained', lv: '9', quick: true, hide: false, pick: ['yasuo', 'zed'] };
 const mouse = { x: VW / 2, y: VH / 2 }, cursor = { x: W / 2, y: H / 2 };      // the same spot, in pixels and in the arena
 let g = null, running = false, zoom = 1, last = 0;
 let pad = false, turned = false, real = 1;                 // on phones: the pad instead of the strip, the arena upright, and how many real pixels one of its pixels is
@@ -10758,8 +10762,17 @@ const AURAS = [['parry', '#ffe08a', 4], ['evade', '#ffe08a', 4], ['dance', '#ff9
   ['thrill', '#7fd06a', 2], ['reign', '#3ecf8e', 2.5], ['realm', '#3ecf8e', 2.5]];
 const MARKS = [['flux', '#ffd166'], ['unsteady', '#ff9db4']];          // the same on the enemy, in four turning parts: a hit on them does more now
 
+// With "Hide enemy cooldowns" on, nothing that's drawn about the enemy tells what they still have to wait for. Their skills aren't on the strip, and their items and runes look as if
+// they never cooled down, without the stacks of those that do: they only count while they're ready. What a kit draws itself is left out if it only says that something is ready, see TELLS, or else
+// worked out as if nothing were.
+const untold = f => set.hide && set.mode === 'play' && f.side === 1;
+const asTold = (f, it) => untold(f) ? Object.create(it, { cd: { value: 0 }, rest: { value: 0 }, use: { value: null }, stacks: { value: it.rest ? 0 : it.stacks } }) : it;
+const TELLS = { malphite: 'bar', udyr: 'bar', aatrox: 'pips', gragas: 'pips', teemo: 'pips', rumble: 'pips' };
+const own = (f, what) => !f.c[what] || !untold(f) ? f.c[what] && f.c[what](f) : TELLS[f.key] === what ? null
+  : f.c[what](Object.create(f, { cd: { value: [9, 9, 9, 9] }, fx: { value: { ...f.fx, frayed: undefined, risen: true } } }));      // frayed: Kled gets no courage yet, risen: Zaahen can't get up again yet
+
 // Below which share of their health can they be finished right now?
-const lineOf = f => { const { line } = form(f.foe, 3); return f.line ?? (amount(f, 'doom') || (line && f.foe.hp > 0 ? line(f.foe) : 0)); };
+const lineOf = f => { const { line } = form(f.foe, 3); return f.line ?? (amount(f, 'doom') || (line && f.foe.hp > 0 && !untold(f.foe) ? line(f.foe) : 0)); };
 // Urgot's legs, for both players: a thick plate where one is ready, a thin line in the last seconds before that, else a gap. The one that points at the enemy is yellow
 function drawLegs({ legs, c, foe, side, x, y, r }, at) {
   const part = TAU / legs.length, to = angle({ x, y }, lastSeen(foe)), k = sturdy();
@@ -10779,7 +10792,7 @@ function pips(x, y, n, most, color, dir = 1) {
 }
 const saying = f => Object.values(f.fx).filter(e => e.says);      // effects with words of their own, over the head and with a bar for the time that's left: { says, T, tint }
 // The bars under a fighter's health: mana or energy, and what else their champion fills up. [how much, of how much, color, where there's a line across it]
-const barsOf = f => [f.c.mp && [f.mp, f.c.mp, f.c.mana ? '#5b8dff' : '#e8d36a'], f.c.bar && f.c.bar(f), f.fx.undying && [f.fx.undying.t, f.fx.undying.T || 5, FLOOR], ...saying(f).map(e => [e.t, e.T, e.tint])].filter(Boolean);
+const barsOf = f => [f.c.mp && [f.mp, f.c.mp, f.c.mana ? '#5b8dff' : '#e8d36a'], own(f, 'bar'), f.fx.undying && [f.fx.undying.t, f.fx.undying.T || 5, FLOOR], ...saying(f).map(e => [e.t, e.T, e.tint])].filter(Boolean);
 
 // Somebody with two health bars, see `health` in the roster's comment. Whatever is drawn on a health bar is on the upper one, so this is them as if they only had that. under: the lower one
 function upper(f) {
@@ -10791,7 +10804,7 @@ function upper(f) {
 const amounts = f => (f.c.health ? f.c.health(f) : [[f.hp, f.max]]).map(([now, most, , name = ''], _, { length }) => `${name} ${Math.min(Math.ceil(now), Math.round(most))}${length > 1 ? '' : ` / ${Math.round(most)}`}`.trim()).join(' + ');      // of two bars there's only room for what they have
 
 // Grey health: what a skill would heal if they used it right now (Rengar's W)
-const greyOf = f => g.winner ? 0 : Math.max(...f.c.skills.map((_, i) => { const { now, cd, shut } = skillNow(f, i); return now.mends && !cd && !shut ? healing(g, f, now.mends(f)) : 0; }));
+const greyOf = f => g.winner || untold(f) ? 0 : Math.max(...f.c.skills.map((_, i) => { const { now, cd, shut } = skillNow(f, i); return now.mends && !cd && !shut ? healing(g, f, now.mends(f)) : 0; }));
 
 // An enemy that the player can't see isn't on the screen. When two AIs fight, and once it's over, everyone is
 const lost = f => set.mode === 'play' && f.side === 1 && !g.winner && !canSee(f);
@@ -10825,7 +10838,7 @@ function drawFighter(f) {
   ctx.globalAlpha = f.hp <= 0 || (f.fx.ghost && !f.fx.ghost.den && !f.fx.ghost.v) ? .25 : canSee(f) && !copied(f) ? 1 : .5;      // half there: the enemy doesn't see them
   if (air) { circle(ctx, 0, 0, r); ctx.fillStyle = '#0008'; ctx.fill(); ctx.translate(0, -34 * air); }
   ctx.rotate(face);
-  const dots = f.c.pips && f.c.pips(f);
+  const dots = own(f, 'pips');
   drawBody(ctx, f.c, r, f.flash ? '#fff' : TEAM[f.side], pose, f.c.color, dots && !dots[3] && dots[0] >= dots[1] && dots[2]);       // all dots full: something stronger is ready
   const has = ([k, , , least = 0]) => f.fx[k] && f.fx[k].v >= least, aura = AURAS.slice(0, 3).find(has) || (f.c.auras && f.c.auras.find(has)) || AURAS.find(has);      // dodging everything, then what's their own, then shields and the like
   if (aura) { circle(ctx, 0, 0, r + 7); ctx.lineWidth = aura[2]; ctx.strokeStyle = aura[1]; ctx.stroke(); }
@@ -11144,7 +11157,8 @@ function drawRune(f, it, n) {
 function drawHud() {
   let tip = null;
   for (const f of g.fighters.map(shownAs)) {
-    f.c.skills.forEach((_, i) => {
+    const secret = untold(f);
+    if (!secret) f.c.skills.forEach((_, i) => {
       const b = slotBox(f.side, i), { s, now, cd, left, shut } = skillNow(f, i), name = now.label || now.name;
       drawBox(b, left, cd || shut ? '#2c3540' : now.tint || TEAM[f.side], (aiming === i && !f.side) || now.tint || other(s, now) ? 3 : 1.5);
       ctx.globalAlpha = s.rank ? 1 : .4;                   // not learned yet
@@ -11159,9 +11173,9 @@ function drawHud() {
       if (over(b)) tip = { x: b.x, text: `${told(s, now).name}: ${s.rank ? describe(told(s, now), unitOf(f.c)) : 'not learned at this level.'}` };
     });
     const point = (it, b) => { if (over(b)) tip = { x: b.x, text: `${it.name}: ${about(f, it).join(' ')}` }; };
-    f.items.forEach((it, n) => it && point(it, drawItem(f, it, n)));
-    f.gear.filter(it => it.tree).forEach((it, n) => point(it, drawRune(f, it, n)));
-    const w = VW / 2 - 380, x = f.side ? VW - 346 - w : 346, end = f.side ? x + w : x, align = f.side ? 'right' : 'left';
+    f.items.forEach((it, n) => it && point(it, drawItem(f, asTold(f, it), n)));
+    f.gear.filter(it => it.tree).forEach((it, n) => point(it, drawRune(f, asTold(f, it), n)));
+    const w = VW / 2 - (secret ? 50 : 380), x = f.side ? VW - (secret ? 16 : 346) - w : 346, end = f.side ? x + w : x, align = f.side ? 'right' : 'left';
     if (over({ x, y: VH + 16, w, h: 62 })) tip = { x, text: `${f.c.passive.name}: ${describe(f.c.passive)}` };
     write(f.c.name + (f.brain ? ` (${f.brain.name} AI)` : ''), end, VH + 30, '600 15px', TEAM[f.side], align, w);
     const fill = (top, h, share, color) => { ctx.fillStyle = color; ctx.fillRect(f.side ? x + w * (1 - share) : x, top, w * share, h); };
@@ -11204,11 +11218,11 @@ function drawPad() {
   const tube = (now, most, color, mark, grey) => `<p class="tube">${grey ? `<s style="width:${points((now + grey) / most)}%"></s>` : ''}<i style="width:${points(now / most)}%;background:${color}"></i>${mark ? `<b style="--at:${points(mark / most)}%"></b>` : ''}</p>`;
   [blue, red].forEach((box, i) => {
     const f = shownAs(g.fighters[i]), buttons = !i && set.mode === 'play';       // your own skills and items are on the buttons
-    const news = f.gear.filter(it => (active(it) || tally(it)) && !(buttons && it.use)).map(it =>
+    const news = f.gear.map(it => asTold(f, it)).filter(it => (active(it) || tally(it)) && !(buttons && it.use)).map(it =>
       `<span${active(it) ? ' class="hot"' : ''} style="--c:${it.tree ? TREES[it.tree].color : '#c4cdd7'}">${it.name}${it.cd ? ` <b>${tally(it)}</b>` : ` <i>${tally(it)}</i>`}</span>`);
     const h = upper(f), hue = h.hue || (f.fx.zombie ? GREY : 'var(--team)'), life = tube(h.hp, h.max, hue, lineOf(h) * h.max, greyOf(h));
     put(box, `<div><b>${f.c.name}</b><span>${amounts(f)}</span></div>${h.under ? (life + tube(h.under[0], h.under[1], h.under[2] || 'var(--team)')).replace(/"tube"/g, '$& style="height:6px"') : life}${barsOf(f).map(o => tube(...o)).join('')}
-      ${buttons ? '' : `<div class="cds">${KEYS.map((k, n) => { const { now, cd, shut } = skillNow(f, n); return `<span${cd || shut ? ' class="off"' : now.tint ? ` style="border-color:${now.tint}"` : ''}>${cd ? secs(cd) : k}</span>`; }).join('')}</div>`}${news.join('')}`);
+      ${buttons || untold(f) ? '' : `<div class="cds">${KEYS.map((k, n) => { const { now, cd, shut } = skillNow(f, n); return `<span${cd || shut ? ' class="off"' : now.tint ? ` style="border-color:${now.tint}"` : ''}>${cd ? secs(cd) : k}</span>`; }).join('')}</div>`}${news.join('')}`);
   });
   put(pause, `<b>${Math.max(0, Math.floor(g.winner ? g.endT : g.t))}</b>`);
   for (const b of keys.querySelectorAll('button')) {
@@ -11241,7 +11255,7 @@ function draw() {
   g.things.forEach(drawThing);
   drawVis(true);
   if (!g.winner) for (const f of shown) {                  // how far Rengar can leap right now: at anyone the circle touches. It's brighter once it does
-    const far = f.c.leaps ? f.c.leaps(f) : 0, { x, y } = spot(f), near = dist(f, lastSeen(f.foe)) < far + f.foe.r;
+    const far = own(f, 'leaps') || 0, { x, y } = spot(f), near = dist(f, lastSeen(f.foe)) < far + f.foe.r;
     if (far) { ctx.save(); circle(ctx, x, y, far / PX); ctx.setLineDash([10, 7]); ctx.globalAlpha = near ? 1 : .55; ctx.lineWidth = near ? 3.5 : 2; ctx.strokeStyle = '#7fd06a'; ctx.stroke(); ctx.restore(); }
   }
   for (const f of shown) for (const e of Object.values(f.fx)) if (e.look) drawOwn({ ...e, x: f.x, y: f.y, owner: f }, TEAM[f.side]);
@@ -11330,6 +11344,7 @@ function modal(headline, color, detail, action, run) {
   $('headline').textContent = headline; $('headline').style.color = color;
   $('detail').textContent = detail;
   $('primary').textContent = action; $('primary').onclick = run;
+  $('modal').querySelector('.hides').hidden = !!g.winner || set.mode === 'watch';
   $('modal').hidden = false;
   $('primary').focus();
 }
@@ -11786,6 +11801,10 @@ for (const id of ['menu', 'setup']) {
   $(id).addEventListener('mousemove', e => { const at = tipped(e); if (!thumbs && at !== hinted) hint(at); });
 }
 $('quick').onchange = e => { set.quick = e.target.checked; };
+// The same box in the menu and on the pause screen. It stays as it is for the next visit.
+const hides = document.querySelectorAll('.hides input'), hiding = on => { set.hide = on; for (const b of hides) b.checked = on; };
+try { hiding(!!localStorage.arenaHide); } catch { /* the browser won't keep it, so it's only for this visit */ }
+for (const b of hides) b.onchange = () => { hiding(b.checked); try { localStorage.arenaHide = b.checked ? 1 : ''; } catch {} };
 $('back').onclick = () => { g = null; $('modal').hidden = true; $('menu').hidden = false; renderMenu(); fit(); };
 
 // For skills with `held` or `lifts`: how the key of Q, W, E and R or a finger on its button is held. down: since when, by: which finger     long: for how long it was, once it's let go, to: where the finger pointed then
